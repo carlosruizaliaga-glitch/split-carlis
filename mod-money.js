@@ -1162,6 +1162,7 @@
   const KW = [
     [/UBER \*?EATS|GLOVO|JUST EAT|DELIVEROO/, 'c-restaurantes'],
     [/FINQUES/, 'c-alquiler'],
+    [/\bTUIO\b/, 'c-seguros'], [/AIGUES DE|AGUAS DE BARCELONA/, 'c-agua'], [/ESCANDINAVA DE ELECTRICIDAD/, 'c-luz'],
     [/ESTANCO|TABAC|EXPENDIDURIA|EXPENDEDURIA/, 'c-tabaco'],
     [/REINTEGRO|CAJERO/, 'c-efectivo'],
     [/TAXDOWN|AJUNT|AYUNTAMIENTO|AGENCIA TRIBUTARIA|\bAEAT\b|HACIENDA|\bDGT\b/, 'c-impuestos'],
@@ -1235,7 +1236,11 @@
     if (acc === 'personal' && (/TRASPASO ENTRE CUENTAS|MOVIMIENTOS EXCLUIDOS/.test(ic) || /^TRASPASO (RECIBIDO|INTERNO|EMITIDO)/.test(d)))
       return { type, category: null, skip: true, how: 'traspaso entre tus cuentas' };
     if (type === 'in') {
-      if (acc === 'common') { const p = App.people().find(pp => d.includes(norm(pp.name))); if (p) return { type, person: p.id, how: 'persona' }; }
+      if (acc === 'common') {
+        const p = App.people().find(pp => d.includes(norm(pp.name))); if (p) return { type, person: p.id, how: 'persona' };
+        const fx = Object.entries(cfg().contrib || {}).find(([, v]) => Math.abs(v - r.amount) < 0.011);
+        if (fx) return { type, person: fx[0], how: 'importe de su aportación fija' };
+      }
       return { type, person: null, how: '' };
     }
     for (const [re, cat] of KW) if (re.test(d) && catOk(cat)) return Object.assign({ type, category: cat, how: 'comercio' }, extra);
@@ -1291,7 +1296,8 @@
   function review(sh, acc, rows) {
     const $ = x => sh.querySelector(x);
     const c = cfg(), rules = acc === 'common' ? (c.rules || []) : ((pCfg().rules) || []);
-    const existing = acc === 'common' ? id => S.has(id) : id => !!V.cache[id] || S.has(id);
+    const banked = new Set(txns().map(t => t.bank).filter(Boolean));
+    const existing = acc === 'common' ? id => S.has(id) || banked.has(id) : id => !!V.cache[id] || S.has(id);
     const dates = rows.map(r => r.date).sort();
     // Por defecto, desde que empezasteis a usar la app (primer gasto de Split), si el extracto es más antiguo.
     const appStart = App.expenses().reduce((m, e) => !m || e.date < m ? e.date : m, null);
@@ -1320,12 +1326,49 @@
       if (why) cl.skip = false;
       return Object.assign({ id, on: !cl.skip, dup: existing(id), cl0: Object.assign({}, cl) }, r, cl);
     });
+    // Cuadre con la app: cada movimiento del banco se empareja con su apunte de la app (mismo importe y fecha
+    // cercana; los recibos también con importe distinto si es su misma categoría). Lo emparejado no se duplica:
+    // se corrige el apunte (fecha e importe del banco). Lo de la app que no aparece en el banco se avisa.
+    const appTx = acc === 'common' ? txns().filter(t => t.source !== 'ing' && !t.viaOf && !t.bank && !t.viaPerson && !(t.bill && (S.get(t.bill) || {}).via)) : [];
+    const used = new Set();
+    // Emparejado global: primero las parejas más claras (misma categoría y fechas más cercanas), sin repetir ninguna.
+    const pair = (cands, ok, after) => {
+      const pairs = [];
+      cands.forEach(it => appTx.forEach(t => {
+        if (t.type !== it.type || !ok(it, t)) return;
+        const dd = Math.abs(Date.parse(t.date) - Date.parse(it.date)) / 86400000;
+        pairs.push({ it, t, sc: dd + (it.type === 'out' && it.category && t.category && it.category !== t.category ? 30 : 0) });
+      }));
+      pairs.sort((x, y) => x.sc - y.sc).forEach(({ it, t }) => { if (it.match || used.has(t.id)) return; used.add(t.id); it.match = t.id; after(it, t); });
+    };
+    if (acc === 'common') {
+      const live = items.filter(it => !it.dup);
+      pair(live, (it, t) => Math.abs(t.amount - Math.abs(it.amount)) < 0.011 && (t.contrib ? periodOf(t) === App.monthOf(it.date) : near(t.date, it.date, t.bill ? 12 : 5))
+        && (it.type === 'out' || !t.person || !it.person || t.person === it.person), (it, t) => {
+        it.how = 'ya estaba en la app';
+        if (it.type === 'out') it.category = t.category || it.category; else if (t.person) it.person = t.person;
+      });
+      pair(live.filter(it => !it.match && it.type === 'out'), (it, t) => t.bill && t.category === it.category && near(t.date, it.date, 6) && Math.abs(t.amount - Math.abs(it.amount)) <= Math.max(2, Math.abs(it.amount) * 0.3),
+        (it, t) => { it.diff = t.amount; it.how = `recibo «${t.description}» de la app`; });
+    }
+    const dates0 = items.map(it => it.date).sort();
+    const notInBank = () => appTx.filter(t => !used.has(t.id) && t.date >= from && t.date <= (to < dates0[dates0.length - 1] ? to : dates0[dates0.length - 1]));
     // Posibles duplicados con Split (gasto de la común ya apuntado en Split): mismo importe ±3 días.
     if (acc === 'common') items.forEach(it => {
-      if (it.type !== 'out' || it.dup) return;
+      if (it.type !== 'out' || it.dup || it.match) return;
       const e = App.expenses().find(x => Math.abs(expEur(x) - Math.abs(it.amount)) < 0.01 && Math.abs(Date.parse(x.date) - Date.parse(it.date)) <= 3 * 86400000);
       if (e) { it.splitDup = e.id; it.splitAct = 'ask'; }
     });
+    // Fila más antigua dentro del periodo (ING va del más nuevo al más antiguo: la última del archivo en esa fecha).
+    const startRow = () => { const inR = rows.filter(r => r.date >= from && r.date <= to && r.balance != null); if (!inR.length) return null; const d0 = inR.reduce((a, r) => r.date < a ? r.date : a, inR[0].date); const same = inR.filter(r => r.date === d0); return same[same.length - 1]; };
+    // Saldo que tendrá la app: saldo antes del periodo + lo marcado (nuevo o enlazado) + lo de la app que no viene del banco (las aportaciones gemelas se anulan con su gasto).
+    const projected = () => {
+      const sr = startRow(); if (!sr) return 0;
+      const base = r2(sr.balance - sr.amount), d0 = sr.date;
+      const sel = items.filter(it => (it.dup || it.match || (it.on && it.splitAct !== 'skip')) && it.date >= d0 && it.date <= to);
+      const other = txns().filter(t => t.date >= d0 && t.date <= to && !used.has(t.id) && t.source !== 'ing' && !t.bank);
+      return r2(base + sel.reduce((a, it) => a + it.amount, 0) + other.reduce((a, t) => a + (t.type === 'in' ? t.amount : -t.amount), 0));
+    };
     let filter = 'todo';
     const opts = cats => `<option value="">❓ Sin categoría</option>` + cats.map(k => `<option value="${k.id}">${esc(k.emoji)} ${esc(k.name)}</option>`).join('');
     const catOpts = opts(App.categories()) + (acc === 'personal' ? `<option value="__home">🏠 De la casa (no cuenta en lo personal)</option>` : '');
@@ -1339,7 +1382,11 @@
       $('#imp').innerHTML = `<div class="row" style="gap:8px;margin-top:10px"><div class="grow"><label>Desde</label><input type="date" id="from" value="${from}"></div><div class="grow"><label>Hasta</label><input type="date" id="to" value="${to}"></div></div>
         <div class="muted" style="margin:8px 0">${vis.length} movimientos nuevos${old ? ` · ${old} ya importados (se saltan)` : ''} · ${sel.length} marcados (${sum >= 0 ? '+' : ''}${euros(sum)})</div>
         <div class="chips">${[['todo', 'Todos'], ['dudas', `❓ Por revisar (${todo.length})`], ['out', 'Gastos'], ['in', 'Entradas']].map(([k, t]) => `<button data-flt="${k}" class="${filter === k ? 'on' : ''}">${t}</button>`).join('')}</div>
-        ${acc === 'common' && lastBalance(rows) ? `<label class="row check-line"><input type="checkbox" id="useBal" checked> Poner como saldo de la cuenta común el del extracto (${euros(lastBalance(rows).balance)} a ${esc(App.fmtDate(lastBalance(rows).date))})</label>` : ''}
+        ${acc === 'common' && startRow() ? `<label class="row check-line"><input type="checkbox" id="useBal" checked> Que el saldo de la común salga del banco: desde el ${esc(App.fmtDate(startRow().date))} con ${euros(r2(startRow().balance - startRow().amount))}</label>` : ''}
+        ${acc === 'common' && notInBank().length ? `<div class="alert" style="margin:8px 0"><div class="emoji">⚠️</div><div class="grow"><b>En la app pero no en el banco (${notInBank().length})</b>
+          <div class="muted">Puede que aún no se haya cobrado, o que sobre (repetido o mal apuntado). Quita lo que sobre:</div>
+          ${notInBank().map(t => `<div class="row" style="margin-top:6px"><span class="grow ellipsis">${esc(App.fmtDate(t.date))} · ${esc(t.description || catOf(t.category).name)} · ${t.type === 'in' ? '+' : '−'}${euros(t.amount)}</span><button class="small" data-nib="${t.id}">Quitar</button></div>`).join('')}</div></div>` : ''}
+        ${acc === 'common' && startRow() ? `<div class="muted" style="margin:6px 0;font-size:13px">Con lo marcado, el saldo de la app quedará en <b>${euros(projected())}</b> · banco: <b>${euros(lastBalance(rows).balance)}</b>${Math.abs(projected() - lastBalance(rows).balance) < 0.011 ? ' ✅ cuadra' : ' ⚠️ no cuadra (algo desmarcado o de más)'}</div>` : ''}
         <div class="list tight">${shown.map(it => {
           const i = items.indexOf(it);
           return `<div class="improw${it.on ? '' : ' off'}"><div class="row"><input type="checkbox" data-ion="${i}" ${it.on ? 'checked' : ''}>
@@ -1348,6 +1395,7 @@
             ${it.type === 'out' ? `<select data-icat="${i}" class="${it.category ? '' : 'need'}">${catOpts}</select>`
               : acc === 'common' ? `<div class="seg" style="margin-top:6px">${App.people().map(p => `<button data-iper="${i}|${p.id}" class="${it.person === p.id ? 'on' : ''}">💰 ${esc(p.name)}</button>`).join('')}<button data-iper="${i}|" class="${!it.person ? 'on' : ''}">Otro ingreso</button></div>`
               : `<input data-idesc="${i}" value="${esc(it.note || '')}" placeholder="Nota (opcional, p. ej. Nómina)" style="margin-top:6px">`}
+            ${it.match && it.diff != null ? `<div class="note" style="margin:6px 0 0">⚠️ En la app ponía ${euros(it.diff)} y el banco cobró ${euros(Math.abs(it.amount))}: se corrige el apunte${S.get((S.get(it.match) || {}).bill) && !S.get(S.get(it.match).bill).variable ? ' y el recibo fijo pasa a ' + euros(Math.abs(it.amount)) : ''}.</div>` : it.match ? `<div class="muted" style="font-size:12px;margin-top:4px">🔗 Ya estaba en la app: se enlaza con el banco (fecha e importe del banco), no se duplica</div>` : ''}
             ${it.splitDup ? `<div class="note" style="margin:6px 0 0">⚠️ Parece ya apuntado en Split: «${esc((S.get(it.splitDup) || {}).description || '')}» ${esc(App.fmtDate((S.get(it.splitDup) || {}).date || it.date))}
               <div class="seg" style="margin-top:6px"><button data-isd="${i}|move" class="${it.splitAct === 'move' ? 'on' : ''}">Pasar a la común</button><button data-isd="${i}|both" class="${it.splitAct === 'both' ? 'on' : ''}">Dejar los dos</button><button data-isd="${i}|skip" class="${it.splitAct === 'skip' ? 'on' : ''}">No importar</button></div></div>` : ''}
           </div>`;
@@ -1359,14 +1407,15 @@
       $('#imp').querySelectorAll('[data-idesc]').forEach(x => x.oninput = () => { items[+x.dataset.idesc].note = x.value; });
       $('#imp').querySelectorAll('[data-isd]').forEach(b => b.onclick = () => { const [i, a] = b.dataset.isd.split('|'); items[+i].splitAct = a; draw(); });
       $('#imp').querySelectorAll('[data-flt]').forEach(b => b.onclick = () => { filter = b.dataset.flt; draw(); });
+      $('#imp').querySelectorAll('[data-nib]').forEach(b => b.onclick = () => { const t = S.get(b.dataset.nib); if (t) { S.remove('txn', t); const k = appTx.indexOf(t); if (k >= 0) appTx.splice(k, 1); App.toast('Quitado'); draw(); } });
       $('#from').onchange = () => { from = $('#from').value || dates[0]; draw(); };
       $('#to').onchange = () => { to = $('#to').value || dates[dates.length - 1]; draw(); };
       $('#cancel').onclick = App.closeSheet;
-      $('#go').onclick = () => save(acc, items.filter(it => !it.dup && it.on && it.splitAct !== 'skip' && it.date >= from && it.date <= to), rows, from, $('#useBal') && $('#useBal').checked, items);
+      $('#go').onclick = () => save(acc, items.filter(it => !it.dup && it.on && it.splitAct !== 'skip' && it.date >= from && it.date <= to), rows, from, $('#useBal') && $('#useBal').checked, items, startRow());
     };
     draw();
   }
-  async function save(acc, list, rows, from, useBal, all) {
+  async function save(acc, list, rows, from, useBal, all, sr) {
     if (!list.length) { App.toast('No hay nada marcado'); return; }
     if (list.some(it => it.splitAct === 'ask')) { App.toast('Decide qué hacer con los posibles duplicados de Split (⚠️)'); return; }
     // Reglas aprendidas: lo que has corregido tú (comercio → categoría o persona).
@@ -1380,21 +1429,28 @@
     if (acc === 'common') {
       const changes = [], c = cfg();
       list.forEach(it => {
+        // Ya estaba en la app: se corrige y se enlaza con su fila del banco.
+        if (it.match && S.get(it.match)) {
+          const cur = S.get(it.match), amt = r2(Math.abs(it.amount));
+          const upd = Object.assign({}, cur, { date: it.date, amount: amt, bank: it.id });
+          if (it.type === 'out' && it.category) upd.category = it.category; if (it.type === 'in' && it.person) upd.person = it.person;
+          changes.push({ kind: 'txn', data: upd });
+          const b = cur.bill && S.get(cur.bill);
+          if (b && !b.variable && Math.abs((b.amount || 0) - amt) > 0.004) changes.push({ kind: 'bill', data: Object.assign({}, b, { amount: amt }) });
+          return;
+        }
         const t = { id: it.id, date: it.date, amount: r2(Math.abs(it.amount)), type: it.type, description: it.desc, source: 'ing', createdAt: Date.now() };
         if (it.type === 'out') t.category = it.category || (S.get('c-otros') ? 'c-otros' : null); else if (it.person) t.person = it.person;
         changes.push({ kind: 'txn', data: t });
         // Aportación real de alguien: sustituye a la fija de ese mes (para no contarla dos veces).
         if (it.type === 'in' && it.person) {
           const cid = `ctb-${it.person}-${App.monthOf(it.date)}`, cur = S.get(cid);
-          changes.push({ kind: 'txn', data: cur || { id: cid, date: it.date, amount: 0, type: 'in', person: it.person, contrib: true }, deleted: true });
+          if (!all.some(x => x.match === cid)) changes.push({ kind: 'txn', data: cur || { id: cid, date: it.date, amount: 0, type: 'in', person: it.person, contrib: true }, deleted: true });
         }
         if (it.splitAct === 'move' && S.get(it.splitDup)) changes.push({ kind: 'expense', data: S.get(it.splitDup), deleted: true });
       });
       const patch = { rules: merge(c.rules, learned), importFrom: c.importFrom || from };
-      if (useBal) {
-        const last = lastBalance(rows);
-        if (last) { patch.startDate = App.addDays(last.date, 1); patch.startBalance = r2(last.balance); }
-      }
+      if (useBal && sr) { patch.startDate = sr.date; patch.startBalance = r2(sr.balance - sr.amount); }
       changes.push({ kind: 'moneycfg', data: Object.assign({ id: CFG_ID }, c, patch) });
       S.putMany(changes);
     } else {
