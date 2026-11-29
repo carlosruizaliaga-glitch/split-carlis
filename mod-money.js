@@ -1217,19 +1217,43 @@
     return { type, category: null, how: '' };
   }
 
+  // Excel de ING (.xls/.xlsx): se pasa a CSV en el propio móvil con SheetJS (se descarga solo la primera vez que hace falta).
+  let xlsxP = null;
+  const loadXlsx = () => xlsxP || (xlsxP = new Promise((ok, ko) => {
+    if (window.XLSX) return ok(window.XLSX);
+    const sc = document.createElement('script');
+    sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+    sc.onload = () => ok(window.XLSX); sc.onerror = () => { xlsxP = null; ko(new Error('Para leer Excel hace falta internet la primera vez')); };
+    document.head.appendChild(sc);
+  }));
+  async function fileText(f) {
+    const buf = new Uint8Array(await f.arrayBuffer());
+    const isXls = /\.xlsx?$/i.test(f.name) || (buf[0] === 0xD0 && buf[1] === 0xCF) || (buf[0] === 0x50 && buf[1] === 0x4B);
+    if (!isXls) return null;
+    const X = await loadXlsx();
+    const wb = X.read(buf, { type: 'array', cellDates: true });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const pad = n => String(n).padStart(2, '0');
+    const cell = v => v instanceof Date ? (d => `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`)(new Date(v.getTime() + 12 * 3600000))
+      : typeof v === 'number' ? String(v) : String(v == null ? '' : v);
+    return X.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' })
+      .map(r => r.map(v => { const t = cell(v); return /[;"\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; }).join(';')).join('\n');
+  }
   // acc: 'common' | 'personal'
   function openImport(acc) {
     if (acc === 'personal' && !V.key) { App.toast('Abre primero tu parte personal'); return; }
     const sh = App.sheet(`<h3>⬆️ Importar movimientos · ${acc === 'common' ? '🏦 Común' : '🔒 Personal'}</h3>
-      <div class="muted">En la web o app de ING: la cuenta → Movimientos → exportar (CSV o Excel guardado como CSV). Lo ya importado no se repite.</div>
-      <input type="file" id="file" accept=".csv,text/csv,text/plain" style="display:none">
-      <button class="primary block" id="pick" style="margin-top:10px">📄 Elegir el archivo CSV</button>
+      <div class="muted">En la web de ING: la cuenta → Movimientos → descargar (vale el Excel tal cual o CSV). Lo ya importado no se repite.</div>
+      <input type="file" id="file" accept=".csv,.xls,.xlsx,text/csv,text/plain,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none">
+      <button class="primary block" id="pick" style="margin-top:10px">📄 Elegir el archivo (Excel o CSV)</button>
       <div id="imp"></div>`);
     const $ = x => sh.querySelector(x);
     $('#pick').onclick = () => $('#file').click();
     $('#file').onchange = async ev => {
       const f = ev.target.files[0]; if (!f) return;
-      let text = await f.text();
+      let text;
+      try { text = await fileText(f); } catch (e) { App.toast(e.message || 'No se puede leer el archivo'); return; }
+      if (text == null) text = await f.text();
       if (text.includes('�')) { try { text = new TextDecoder('windows-1252').decode(await f.arrayBuffer()); } catch (e) { /* sigue con UTF-8 */ } }
       let rows;
       try { rows = parseBankCsv(text); } catch (e) { App.toast(e.message); return; }
