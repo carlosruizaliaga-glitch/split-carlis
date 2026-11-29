@@ -135,6 +135,18 @@
       out.push({ kind: 'txn', data: Object.assign({}, r, { description: b.name, category: b.category }) });
     }));
     void key;
+    // Recibos de la común que cobran en la cuenta de una persona (b.via): el gasto va con una aportación
+    // de esa persona por lo mismo («via-<id del gasto>»). Se mantienen a la par solos (crear, editar, borrar).
+    const want = {};
+    txns().filter(t => t.type === 'out' && t.bill).forEach(t => {
+      const b = S.get(t.bill); if (!b || !b.via || !S.get(b.via)) return;
+      want['via-' + t.id] = { id: 'via-' + t.id, date: t.date, amount: t.amount, type: 'in', person: b.via, description: `Paga ${b.name} desde su cuenta`, viaOf: t.id, createdAt: t.createdAt || Date.now() };
+    });
+    Object.values(want).forEach(w => {
+      const cur = S.get(w.id);
+      if (!cur || cur.amount !== w.amount || cur.date !== w.date || cur.person !== w.person || cur.description !== w.description) out.push({ kind: 'txn', data: Object.assign({}, cur || {}, w) });
+    });
+    txns().filter(t => t.viaOf && !want[t.id]).forEach(t => out.push({ kind: 'txn', data: t, deleted: true }));
     return out;
   }
   let autoT = null;
@@ -298,7 +310,7 @@
   }
 
   // ---------- Vista: Recibos ----------
-  const accName = a => a === COMMON ? '🏦 Cuenta común' : '👤 ' + ((App.person(a) || {}).name || '¿?');
+  const accName = (a, b) => a === COMMON ? (b && b.via && App.person(b.via) ? `🏦 Común · lo cobran a ${App.person(b.via).name}` : '🏦 Cuenta común') : '👤 ' + ((App.person(a) || {}).name || '¿?');
   function renderBills() {
     const view = App.view, m = bMonth, list = bills();
     let h = monthNav(m, 'b');
@@ -314,7 +326,7 @@
       h += `<div class="card"><div class="hhead"><span class="grow">🗓️ ${esc(monthName(m))}</span><b>${euros(tot)}</b></div>
         ${due.length ? `<div class="alert"><div class="emoji">⏳</div><div class="grow"><b>${due.length} por confirmar</b><div class="muted">Pon el importe real cuando llegue el recibo</div></div></div>` : ''}
         <div class="list tight">${rows.map(({ b, s }) => `<div class="item tap" data-bs="${b.id}"><div class="daynum">${+s.date.slice(8)}</div><div class="emoji">${esc(b.emoji || catOf(b.category).emoji)}</div>
-          <div class="grow"><div class="ellipsis">${esc(b.name)}</div><div class="muted ellipsis">${accName(b.account)}${freqText(b) ? ' · ' + freqText(b).toLowerCase() : ''}${b.variable ? ' · variable' : ''}</div></div>
+          <div class="grow"><div class="ellipsis">${esc(b.name)}</div><div class="muted ellipsis">${accName(b.account, b)}${freqText(b) ? ' · ' + freqText(b).toLowerCase() : ''}${b.variable ? ' · variable' : ''}</div></div>
           <div style="text-align:right"><b>${s.st === 'skip' ? '—' : (s.st !== 'done' && b.variable ? '≈ ' : '') + euros(s.amount || 0)}</b>
           <div>${s.st === 'done' ? '<span class="pill pos">✓ apuntado</span>' : s.st === 'skip' ? '<span class="pill zero">saltado</span>' : s.st === 'due' ? '<span class="pill neg">confirmar</span>' : '<span class="pill zero">pendiente</span>'}</div></div></div>`).join('') || '<div class="muted" style="padding:8px">Ningún recibo este mes.</div>'}</div></div>`;
       const off = list.filter(b => b.active === false);
@@ -323,7 +335,7 @@
       h += `<div class="muted center" style="margin:8px 0">Recibos de la cuenta común: ≈ ${euros(fixedC)} al mes de media</div>`;
       const on = list.filter(b => b.active !== false);
       h += `<h2>Todos los recibos</h2><div class="card list">${on.map(b => `<div class="item tap" data-be="${b.id}"><div class="emoji">${esc(b.emoji || catOf(b.category).emoji)}</div>
-        <div class="grow"><div class="ellipsis">${esc(b.name)}</div><div class="muted ellipsis">${freqText(b) ? freqText(b) + ' · ' : ''}Día ${b.day} · ${accName(b.account)}${b.variable ? ' · variable' : ''}${everyOf(b) > 1 && upcoming(b) ? ' · próximo ' + esc(shortMonth(upcoming(b))) : ''}</div></div>
+        <div class="grow"><div class="ellipsis">${esc(b.name)}</div><div class="muted ellipsis">${freqText(b) ? freqText(b) + ' · ' : ''}Día ${b.day} · ${accName(b.account, b)}${b.variable ? ' · variable' : ''}${everyOf(b) > 1 && upcoming(b) ? ' · próximo ' + esc(shortMonth(upcoming(b))) : ''}</div></div>
         <span>${b.variable ? '≈ ' : ''}${euros(b.variable ? lastAmount(b) : b.amount || 0)}</span><span class="muted">✏️</span></div>`).join('')}</div>
         <div class="btnrow"><button id="addBill">＋ Añadir recibo</button><button id="quickBills">⚡ Varios a la vez</button></div>`;
     }
@@ -398,7 +410,7 @@
     if (!b) return;
     const s = billStatus(b, m);
     const sh = App.sheet(`<div class="row"><div class="emoji" style="font-size:30px">${esc(b.emoji || catOf(b.category).emoji)}</div><div class="grow"><h3 style="margin:0">${esc(b.name)}</h3>
-        <div class="muted">${esc(monthName(m))} · día ${+s.date.slice(8)} · ${accName(b.account)}</div></div></div>
+        <div class="muted">${esc(monthName(m))} · día ${+s.date.slice(8)} · ${accName(b.account, b)}</div></div></div>
       ${s.st === 'done' ? `<div class="alert ok" style="margin-top:12px"><div class="emoji">✅</div><div class="grow"><b>Apuntado: ${euros(s.amount)}</b><div class="muted">${b.account === COMMON ? 'En la cuenta común' : 'Como gasto de Split'}</div></div></div>
           <div class="btnrow"><button id="open">✏️ Ver o cambiar</button><button id="undo">↩️ Quitar</button></div>`
         : s.st === 'skip' ? `<div class="note">Este mes no se paga.</div><button class="block" id="unskip">↩️ Volver a ponerlo</button>`
@@ -445,6 +457,8 @@
       <div class="muted" id="varHint" style="font-size:12px;margin-top:4px"></div>
       <label>Se paga desde</label><div class="seg"><button data-acc="${COMMON}">🏦 Común</button>${ps.map(p => `<button data-acc="${p.id}">${esc(p.name)}</button>`).join('')}</div>
       <div class="muted" style="font-size:12px;margin-top:4px" id="accHint"></div>
+      <div id="viaBox"><label>¿Lo cobran de la cuenta de alguien?</label><div class="seg"><button data-via="">No, de la común</button>${ps.map(p => `<button data-via="${p.id}">De ${esc(p.name)}</button>`).join('')}</div>
+        <div class="muted" style="font-size:12px;margin-top:4px" id="viaHint"></div></div>
       <label>Cada cuánto se paga</label><select id="every">${FREQS.map(f => `<option value="${f[0]}" ${f[0] === everyOf(b) ? 'selected' : ''}>${f[1]}</option>`).join('')}</select>
       <label id="fromLbl">Empieza</label><select id="from">${months.map(m => `<option value="${m}" ${m === b.from ? 'selected' : ''}>${esc(monthName(m))}</option>`).join('')}</select>
       <label class="row check-line"><input type="checkbox" id="act" ${b.active !== false ? 'checked' : ''}> Activo</label>
@@ -456,10 +470,14 @@
       $('#varHint').textContent = b.variable ? 'Importe orientativo: cada mes te pedirá el real (se propone el del mes anterior).' : 'Se apunta solo ese día de cada mes.';
       const ev = +$('#every').value || 1;
       $('#fromLbl').textContent = ev > 1 ? 'Un mes en que se paga (marca el ritmo)' : 'Empieza';
+      sh.querySelectorAll('[data-via]').forEach(x => x.classList.toggle('on', x.dataset.via === (b.via || '')));
+      $('#viaBox').style.display = b.account === COMMON ? '' : 'none';
+      $('#viaHint').textContent = b.via ? `Cuenta como gasto de la casa y, a la vez, como aportación de ${(App.person(b.via) || {}).name} a la común por lo mismo: no cambia el saldo de la común ni crea deuda.` : '';
       $('#accHint').textContent = b.account === COMMON ? 'Sale de la cuenta común: cuenta en el presupuesto, no crea deuda entre vosotros.' : 'Lo paga esa persona: se crea el gasto en Split a medias.';
     };
     sh.querySelectorAll('[data-var]').forEach(x => x.onclick = () => { b.variable = !!+x.dataset.var; refresh(); });
-    sh.querySelectorAll('[data-acc]').forEach(x => x.onclick = () => { b.account = x.dataset.acc; refresh(); });
+    sh.querySelectorAll('[data-acc]').forEach(x => x.onclick = () => { b.account = x.dataset.acc; if (b.account !== COMMON) b.via = null; refresh(); });
+    sh.querySelectorAll('[data-via]').forEach(x => x.onclick = () => { b.via = x.dataset.via || null; refresh(); });
     $('#every').onchange = refresh;
     $('#cancel').onclick = App.closeSheet;
     $('#ok').onclick = () => {
@@ -475,6 +493,12 @@
         if (!b.variable) patch.amount = b.amount;
         changes.push({ kind: b.account === COMMON || r.bill ? 'txn' : 'expense', data: Object.assign({}, r, patch) }); upd++;
       });
+      // Si además tenía una aportación fija, seguramente era para compensar esto: se ofrece quitarla.
+      const c = cfg(), fixedV = b.via && (c.contrib || {})[b.via];
+      if (fixedV > 0 && (!(S.get(b.id) || {}).via)) {
+        App.ask(`${(App.person(b.via) || {}).name} tiene además una aportación fija de ${euros(fixedV)} al mes. Con «${b.name}» ya cuenta como aportación suya. ¿Quitar la aportación fija?`, { ok: 'Quitar', cancel: 'Dejarla' })
+          .then(yes => { if (yes) { const ct = Object.assign({}, cfg().contrib); delete ct[b.via]; putCfg({ contrib: ct }); App.toast('Aportación fija quitada'); } });
+      }
       S.putMany(changes); App.closeSheet(); App.toast(upd ? 'Recibo guardado · también el apunte de este mes' : 'Recibo guardado');
     };
     if ($('#del')) $('#del').onclick = async () => {
@@ -565,7 +589,7 @@
     h += list.length ? `<div class="card list">${list.map(t => {
       const cat = t.type === 'in' ? { emoji: '💰', name: 'Aportación' } : catOf(t.category);
       return `<div class="item tap" data-tx="${t.id}"><div class="emoji">${esc(cat.emoji)}</div><div class="grow"><div class="ellipsis">${esc(t.description || cat.name)}</div>
-        <div class="muted ellipsis">${esc(App.fmtDate(t.date))}${t.type === 'in' && t.person ? ' · ' + esc((App.person(t.person) || {}).name || '') : ' · ' + esc(cat.name)}${t.bill ? ' · 🧾' : ''}${t.purchase ? ' · 🛒' : ''}</div></div>
+        <div class="muted ellipsis">${esc(App.fmtDate(t.date))}${t.type === 'in' && t.person ? ' · ' + esc((App.person(t.person) || {}).name || '') : ' · ' + esc(cat.name)}${t.bill ? ' · 🧾' : ''}${t.purchase ? ' · 🛒' : ''}${t.viaOf ? ' · 💳 automática' : ''}</div></div>
         <b class="${t.type === 'in' ? 'pos' : ''}">${t.type === 'in' ? '+' : '−'}${euros(t.amount)}</b></div>`;
     }).join('')}</div>` : '<div class="card empty">Sin movimientos este mes.</div>';
     view.innerHTML = h;
@@ -574,7 +598,7 @@
     view.querySelector('#impC').onclick = () => openImport('common');
     view.querySelector('#expC').onclick = () => exportMoves('common');
     if (view.querySelector('#addIn')) view.querySelector('#addIn').onclick = () => openTxn(null, 'in');
-    view.querySelectorAll('[data-tx]').forEach(el => el.onclick = () => openTxn(S.get(el.dataset.tx)));
+    view.querySelectorAll('[data-tx]').forEach(el => el.onclick = () => { const t = S.get(el.dataset.tx); if (t && t.viaOf && S.get(t.viaOf)) { App.toast('Va unida a su recibo: cambia el recibo o su gasto'); openTxn(S.get(t.viaOf)); } else openTxn(t); });
     view.querySelectorAll('[data-pb]').forEach(el => el.onclick = () => openBillMonth(S.get(el.dataset.pb), App.monthOf(App.today())));
   }
   function openCommonSetup() {
