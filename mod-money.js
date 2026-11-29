@@ -498,6 +498,7 @@
   // Movimiento de la cuenta común: gasto, aportación o ingreso.
   function openTxn(t, type) {
     const isNew = !t, ps = App.people();
+    let moreCats = false;
     t = t ? Object.assign({}, t) : { id: 'tx' + App.uid(), date: App.today(), amount: '', type: type || 'out', category: '', description: '', person: S.me(), createdAt: Date.now() };
     const sh = App.sheet(`<h3>${isNew ? 'Nuevo movimiento' : 'Movimiento'} · 🏦 Común</h3>
       <div class="seg"><button data-ty="out">Gasto</button><button data-ty="in">Aportación / ingreso</button></div>
@@ -513,8 +514,9 @@
       sh.querySelectorAll('[data-ty]').forEach(b => b.classList.toggle('on', b.dataset.ty === t.type));
       sh.querySelectorAll('[data-pp]').forEach(b => b.classList.toggle('on', b.dataset.pp === (t.person || '')));
       $('#outBox').style.display = t.type === 'out' ? '' : 'none'; $('#inBox').style.display = t.type === 'in' ? '' : 'none';
-      $('#cats').innerHTML = App.categories().map(c => `<button data-cat="${c.id}" class="${c.id === t.category ? 'on' : ''}">${esc(c.emoji)} ${esc(c.name)}</button>`).join('');
+      $('#cats').innerHTML = App.catChips(t.category, { collapse: true, open: moreCats });
       sh.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { t.category = b.dataset.cat; draw(); });
+      sh.querySelectorAll('[data-morecats]').forEach(b => b.onclick = () => { moreCats = true; draw(); });
     };
     sh.querySelectorAll('[data-ty]').forEach(b => b.onclick = () => { t.type = b.dataset.ty; draw(); });
     sh.querySelectorAll('[data-pp]').forEach(b => b.onclick = () => { t.person = b.dataset.pp || null; draw(); });
@@ -671,6 +673,7 @@
   }
   function openPMov(x) {
     const isNew = !x;
+    let moreCats = false;
     x = x ? Object.assign({}, x) : { id: 'v' + App.uid(), t: 'mov', date: App.today(), amount: '', type: 'out', category: '', desc: '' };
     const sh = App.sheet(`<h3>${isNew ? 'Nuevo' : 'Editar'} · 🔒 Personal</h3>
       <div class="seg"><button data-ty="out">Gasto</button><button data-ty="in">Ingreso</button></div>
@@ -683,8 +686,10 @@
     const draw = () => {
       sh.querySelectorAll('[data-ty]').forEach(b => b.classList.toggle('on', b.dataset.ty === x.type));
       $('#cb').style.display = x.type === 'out' ? '' : 'none';
-      $('#cats').innerHTML = App.categories().map(c => `<button data-cat="${c.id}" class="${c.id === x.category ? 'on' : ''}">${esc(c.emoji)} ${esc(c.name)}</button>`).join('');
+      const extra = {}; pMovs().forEach(y => { if (y.type === 'out' && y.category) extra[y.category] = (extra[y.category] || 0) + 1; });
+      $('#cats').innerHTML = App.catChips(x.category, { collapse: true, open: moreCats, extra });
       sh.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { x.category = b.dataset.cat; draw(); });
+      sh.querySelectorAll('[data-morecats]').forEach(b => b.onclick = () => { moreCats = true; draw(); });
     };
     sh.querySelectorAll('[data-ty]').forEach(b => b.onclick = () => { x.type = b.dataset.ty; draw(); });
     $('#cancel').onclick = App.closeSheet;

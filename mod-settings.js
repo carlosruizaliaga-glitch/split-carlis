@@ -98,13 +98,29 @@
     groups: {
       html: () => `<h2>Grupos de gastos</h2><div class="card list">${App.groups().map(g => `<div class="item tap" data-group="${g.id}"><div class="emoji">${esc(g.emoji)}</div><div class="grow">${esc(g.name)}${g.archived ? ' <span class="muted">(archivado)</span>' : ''}</div>›</div>`).join('')}</div>
         <button class="block small ghost" id="addGroup">＋ Añadir grupo (p. ej. un viaje)</button>
-        <h2>Categorías</h2><div class="card list">${App.categories().map(c => `<div class="item tap" data-cat="${c.id}"><div class="emoji">${esc(c.emoji)}</div><div class="grow">${esc(c.name)}<div class="muted">${c.group ? esc(App.group(c.group).name) : 'Todos los grupos'}</div></div>›</div>`).join('')}</div>
+        <h2>Categorías</h2><div class="muted" style="margin:0 4px 6px">Al apuntar un gasto salen primero las más usadas y después las demás en este orden.</div>
+        <div class="card list">${App.categories().map((c, i, all) => `<div class="item"><div class="emoji">${esc(c.emoji)}</div><div class="grow tap" data-cat="${c.id}">${esc(c.name)}<div class="muted">${c.group ? esc(App.group(c.group).name) : 'Todos los grupos'}${App.catUsage()[c.id] ? ` · ${App.catUsage()[c.id]} uso${App.catUsage()[c.id] === 1 ? '' : 's'}` : ''}</div></div>
+          <button class="qbtn" data-cmv="${i}|-1" ${i === 0 ? 'disabled' : ''} aria-label="Subir">↑</button><button class="qbtn" data-cmv="${i}|1" ${i === all.length - 1 ? 'disabled' : ''} aria-label="Bajar">↓</button></div>`).join('')}</div>
+        <button class="block small" id="sortCats">📊 Ordenar por uso (las más usadas arriba)</button>
         <button class="block small ghost" id="addCat">＋ Añadir categoría</button>`,
       bind(view, $, on) {
         view.querySelectorAll('[data-group]').forEach(el => el.onclick = () => openGroupForm(S.get(el.dataset.group)));
         on('#addGroup', () => openGroupForm());
         view.querySelectorAll('[data-cat]').forEach(el => el.onclick = () => openCategoryForm(S.get(el.dataset.cat)));
         on('#addCat', () => openCategoryForm());
+        const cats = App.categories();
+        const saveOrder = arr => S.putMany(arr.map((c, k) => ({ kind: 'category', data: Object.assign({}, c, { order: k }) })));
+        view.querySelectorAll('[data-cmv]').forEach(b => b.onclick = () => {
+          const [i, d] = b.dataset.cmv.split('|').map(Number);
+          const arr = cats.slice(); const [x] = arr.splice(i, 1); arr.splice(i + d, 0, x); saveOrder(arr);
+        });
+        on('#sortCats', () => {
+          // Uso de todo el historial (no solo los últimos meses).
+          const n = {}; S.list('expense').forEach(e => { n[e.category] = (n[e.category] || 0) + 1; }); S.list('txn').forEach(t => { if (t.category) n[t.category] = (n[t.category] || 0) + 1; });
+          const old = cats.slice();
+          saveOrder(cats.slice().sort((a, b) => (n[b.id] || 0) - (n[a.id] || 0) || App.byOrder(a, b)));
+          App.toast('Categorías ordenadas por uso', { undo: () => saveOrder(old) });
+        });
       }
     },
     money: {

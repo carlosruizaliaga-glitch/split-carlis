@@ -297,7 +297,7 @@
       $('#groups').innerHTML = gs.map(g => `<button data-grp="${g.id}" class="${g.id === e.group ? 'on' : ''}">${esc(g.emoji)} ${esc(g.name)}</button>`).join('');
       const all = App.categories();
       const cs = showAllCats ? all : all.filter(c => !c.group || c.group === e.group || c.id === e.category);
-      $('#cats').innerHTML = cs.map(c => `<button data-cat="${c.id}" class="${c.id === e.category ? 'on' : ''}">${esc(c.emoji)} ${esc(c.name)}</button>`).join('')
+      $('#cats').innerHTML = App.catChips(e.category, { list: cs })
         + (cs.length < all.length ? `<button data-allcats>Ver todas…</button>` : '');
       m.querySelectorAll('[data-grp]').forEach(b => b.onclick = () => { e.group = b.dataset.grp; showAllCats = false; renderGroupsCats(); });
       m.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { e.category = b.dataset.cat; renderGroupsCats(); });

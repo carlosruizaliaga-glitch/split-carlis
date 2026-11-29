@@ -10,6 +10,29 @@
   App.people = () => S.list('person').sort((a, b) => a.name.localeCompare(b.name));
   App.groups = () => S.list('group').sort(byOrder);
   App.categories = () => S.list('category').sort(byOrder);
+  // Cuántas veces se ha usado cada categoría los últimos 4 meses (gastos de Split y de la cuenta común).
+  let usageV = -1, usage = {};
+  App.catUsage = extra => {
+    if (S.version() !== usageV) {
+      usageV = S.version(); usage = {};
+      const since = App.addDays(App.today(), -120);
+      S.list('expense').forEach(e => { if (e.category && e.date >= since) usage[e.category] = (usage[e.category] || 0) + 1; });
+      S.list('txn').forEach(t => { if (t.type === 'out' && t.category && t.date >= since) usage[t.category] = (usage[t.category] || 0) + 1; });
+    }
+    if (!extra) return usage;
+    const u = Object.assign({}, usage); Object.entries(extra).forEach(([k, v]) => { u[k] = (u[k] || 0) + v; }); return u;
+  };
+  // Botones de categoría: arriba las más usadas (hasta 6) y después el resto en el orden de Ajustes.
+  // collapse: el resto se esconde tras «Ver todas» (salvo la elegida).
+  App.catChips = (sel, opts) => {
+    opts = opts || {};
+    const list = opts.list || App.categories(), u = App.catUsage(opts.extra);
+    const top = list.filter(c => u[c.id]).sort((a, b) => u[b.id] - u[a.id] || byOrder(a, b)).slice(0, 6);
+    const rest = list.filter(c => !top.includes(c));
+    const chip = c => `<button data-cat="${c.id}" class="${c.id === sel ? 'on' : ''}">${App.esc(c.emoji)} ${App.esc(c.name)}</button>`;
+    if (!top.length || !opts.collapse || opts.open) return top.map(chip).join('') + rest.map(chip).join('');
+    return top.map(chip).join('') + rest.filter(c => c.id === sel).map(chip).join('') + `<button data-morecats>Ver todas (${rest.length})…</button>`;
+  };
   App.expenses = () => S.list('expense');
   App.payments = () => S.list('payment');
   App.settings = () => Object.assign({}, D.settings, S.get('settings') || {});
