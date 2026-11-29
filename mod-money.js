@@ -62,27 +62,34 @@
     return best ? best.amount : b.amount || 0;
   }
   // Estado de un recibo en un mes: done (apuntado), skip, due (toca y falta el importe), soon (aún no ha llegado el día).
+  // Apuntes de un recibo cuya fecha cae en el mes m (txn de la común o gasto de Split).
+  const recordsOf = (b, m) => (b.account === COMMON ? txns().filter(t => t.bill === b.id) : App.expenses().filter(e => e.recurring === b.id))
+    .filter(r => !m || App.monthOf(r.date) === m);
   function billStatus(b, m) {
     const id = billRecId(b, m), date = dayOf(m, b.day), today = App.today();
-    const rec = S.get(id);
-    if (rec) return { st: 'done', date, amount: rec.currency ? expEur(rec) : rec.amount, rec };
-    if ((b.skipped || []).includes(m) || S.has(id)) return { st: 'skip', date, amount: 0 };
+    const rec = recordsOf(b, m)[0];
+    if (rec) return { st: 'done', date: rec.date, amount: rec.currency ? expEur(rec) : rec.amount, rec };
+    // Saltado a mano, o apuntado y luego borrado (el id queda marcado como borrado).
+    if ((b.skipped || []).includes(m) || (S.has(id) && !S.get(id))) return { st: 'skip', date, amount: 0 };
     return { st: date <= today ? 'due' : 'soon', date, amount: b.variable ? lastAmount(b) : b.amount };
   }
   function makeRecord(b, m, amount) {
     const date = dayOf(m, b.day);
-    if (b.account === COMMON) return { kind: 'txn', data: { id: billRecId(b, m), date, amount: r2(amount), type: 'out', category: b.category, description: b.name, bill: b.id, createdAt: Date.now() } };
+    let rid = billRecId(b, m);
+    if (S.get(rid)) rid += '-' + App.uid();
+    if (b.account === COMMON) return { kind: 'txn', data: { id: rid, date, amount: r2(amount), type: 'out', category: b.category, description: b.name, bill: b.id, createdAt: Date.now() } };
     const split = {}; App.people().forEach(p => { split[p.id] = true; });
-    return { kind: 'expense', data: { id: billRecId(b, m), description: b.name, amount: r2(amount), currency: 'EUR', rate: 1, paidBy: b.account, date,
+    return { kind: 'expense', data: { id: rid, description: b.name, amount: r2(amount), currency: 'EUR', rate: 1, paidBy: b.account, date,
       group: b.group || (S.get('g-casa') ? 'g-casa' : (App.groups()[0] || {}).id), category: b.category, mode: 'equal', split, createdAt: Date.now(), recurring: b.id } };
   }
   // Apunta solo lo fijo que ya ha llegado (y las aportaciones). Ids fijos: aunque lo hagan los dos móviles, sale uno.
   function runAuto() {
     const today = App.today(), cur = App.monthOf(today), changes = [];
+    changes.push(...repairBills());
     bills().forEach(b => {
       if (b.active === false || b.variable) return;
       for (let m = b.from || cur, k = 0; m <= cur && k < 25; m = addMonths(m, 1), k++) {
-        if (!dueIn(b, m) || dayOf(m, b.day) > today || S.has(billRecId(b, m)) || (b.skipped || []).includes(m)) continue;
+        if (!dueIn(b, m) || dayOf(m, b.day) > today || S.has(billRecId(b, m)) || recordsOf(b, m).length || (b.skipped || []).includes(m)) continue;
         changes.push(makeRecord(b, m, b.amount));
       }
     });
@@ -107,6 +114,28 @@
       const n = changes.filter(x => x.kind !== 'bill' && x.kind !== 'settings').length;
       if (n) App.toast(`🔁 Apuntado${n === 1 ? '' : 's'} ${n} recibo${n === 1 ? '' : 's'} o aportaci${n === 1 ? 'ón' : 'ones'} del mes`);
     }
+  }
+  // Arreglos de datos: (a) apuntes cuyo recibo se borró y se volvió a crear con el mismo nombre → se pasan al
+  // nuevo (y ese mes deja de estar «saltado»); (b) los apuntes de este mes llevan el nombre y la categoría actuales del recibo.
+  function repairBills() {
+    const out = [], live = bills(), cur = App.monthOf(App.today()), billPatch = {};
+    const key = b => norm(b.name) + '|' + b.account;
+    txns().filter(t => t.bill && !S.get(t.bill)).forEach(t => {
+      const nb = live.find(b => b.account === COMMON && norm(b.name) === norm(t.description));
+      if (!nb) return;
+      const m = App.monthOf(t.date), bp = billPatch[nb.id] = billPatch[nb.id] || Object.assign({}, nb);
+      // Si el nuevo ya tiene su propio apunte ese mes, el viejo sobra (sería doble).
+      if (recordsOf(nb, m).some(x => x.id !== t.id && S.get(x.bill))) return;
+      out.push({ kind: 'txn', data: Object.assign({}, t, { bill: nb.id }) });
+      bp.skipped = (bp.skipped || []).filter(x => x !== m);
+    });
+    Object.values(billPatch).forEach(b => { if (JSON.stringify(b.skipped || []) !== JSON.stringify(S.get(b.id).skipped || [])) out.push({ kind: 'bill', data: b }); });
+    live.forEach(b => recordsOf(b, cur).forEach(r => {
+      if (b.account !== COMMON || (r.description === b.name && r.category === b.category)) return;
+      out.push({ kind: 'txn', data: Object.assign({}, r, { description: b.name, category: b.category }) });
+    }));
+    void key;
+    return out;
   }
   let autoT = null;
   S.onChange(() => {
@@ -291,7 +320,7 @@
       const off = list.filter(b => b.active === false);
       if (off.length) h += `<h2>Pausados</h2><div class="card list">${off.map(b => `<div class="item tap" data-be="${b.id}"><div class="emoji">${esc(b.emoji || '🧾')}</div><div class="grow">${esc(b.name)}</div><span class="muted">${euros(b.amount || 0)}</span></div>`).join('')}</div>`;
       const fixedC = r2(list.filter(b => b.active !== false && b.account === COMMON).reduce((a, b) => a + monthlyOf(b), 0));
-      h += `<div class="muted center" style="margin:8px 0">Recibos de la cuenta común: ≈ ${euros(fixedC)} al mes</div>`;
+      h += `<div class="muted center" style="margin:8px 0">Recibos de la cuenta común: ≈ ${euros(fixedC)} al mes de media</div>`;
       const on = list.filter(b => b.active !== false);
       h += `<h2>Todos los recibos</h2><div class="card list">${on.map(b => `<div class="item tap" data-be="${b.id}"><div class="emoji">${esc(b.emoji || catOf(b.category).emoji)}</div>
         <div class="grow"><div class="ellipsis">${esc(b.name)}</div><div class="muted ellipsis">${freqText(b) ? freqText(b) + ' · ' : ''}Día ${b.day} · ${accName(b.account)}${b.variable ? ' · variable' : ''}${everyOf(b) > 1 && upcoming(b) ? ' · próximo ' + esc(shortMonth(upcoming(b))) : ''}</div></div>
@@ -439,11 +468,22 @@
       if (!b.variable && !(amt > 0)) { App.toast('Pon el importe'); return; }
       if (!(day >= 1 && day <= 28)) { App.toast('El día tiene que ser del 1 al 28'); return; }
       Object.assign(b, { name: $('#nm').value.trim(), category: $('#cat').value, emoji: catOf($('#cat').value).emoji, amount: r2(amt), day, every: +$('#every').value || 1, from: $('#from').value, active: $('#act').checked });
-      S.put('bill', b); App.closeSheet(); App.toast('Recibo guardado');
+      const changes = [{ kind: 'bill', data: b }], cur = App.monthOf(App.today());
+      let upd = 0;
+      if (!isNew) recordsOf(S.get(b.id) || b, cur).forEach(r => {
+        const patch = { description: b.name, category: b.category, date: dayOf(cur, b.day) };
+        if (!b.variable) patch.amount = b.amount;
+        changes.push({ kind: b.account === COMMON || r.bill ? 'txn' : 'expense', data: Object.assign({}, r, patch) }); upd++;
+      });
+      S.putMany(changes); App.closeSheet(); App.toast(upd ? 'Recibo guardado · también el apunte de este mes' : 'Recibo guardado');
     };
     if ($('#del')) $('#del').onclick = async () => {
-      if (!await App.confirmDelete(`¿Eliminar «${b.name}»? Lo ya apuntado se queda.`)) return;
-      App.closeSheet(); App.removeWithUndo('bill', S.get(b.id), 'Recibo eliminado');
+      const cur = App.monthOf(App.today()), live = S.get(b.id) || b;
+      const recs = recordsOf(live).filter(r => App.monthOf(r.date) >= cur), kind = live.account === COMMON ? 'txn' : 'expense';
+      if (!await App.confirmDelete(`¿Eliminar «${b.name}»?${recs.length ? ` También se quita${recs.length === 1 ? '' : 'n'} ${recs.length === 1 ? 'su apunte' : 'sus ' + recs.length + ' apuntes'} de este mes (${euros(recs.reduce((a, r) => a + (r.currency ? expEur(r) : r.amount), 0))}).` : ''} Lo de meses anteriores se queda.`)) return;
+      App.closeSheet();
+      S.putMany([{ kind: 'bill', data: live, deleted: true }].concat(recs.map(r => ({ kind, data: r, deleted: true }))));
+      App.toast('Recibo eliminado', { undo: () => S.putMany([{ kind: 'bill', data: live }].concat(recs.map(r => ({ kind, data: r })))) });
     };
     refresh();
   }
