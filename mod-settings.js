@@ -331,7 +331,7 @@
     const m = App.sheet(`<h3>${isNew ? 'Nueva categoría' : 'Editar categoría'}</h3>
       <div class="row"><div style="width:80px"><label>Emoji</label><input id="em" value="${esc(c.emoji)}" maxlength="8" class="center"></div>
       <div class="grow"><label>Nombre</label><input id="nm" value="${esc(c.name)}" maxlength="30" autocomplete="off"></div></div>
-      <div style="${inc ? 'display:none' : ''}"><label>Aparece en el grupo</label><select id="gr"><option value="">Todos los grupos</option>
+      <div style="${inc ? 'display:none' : ''}"><label>Supercategoría (grupo)</label><select id="gr"><option value="">Todos los grupos</option>
         ${App.groups().map(g => `<option value="${g.id}" ${g.id === c.group ? 'selected' : ''}>${esc(g.emoji)} ${esc(g.name)}</option>`).join('')}</select></div>
       <div class="actions">${isNew ? '' : '<button class="danger" id="del">Eliminar</button>'}<button id="cancel">Cancelar</button><button class="primary" id="ok">Guardar</button></div>`);
     m.querySelector('#cancel').onclick = App.closeSheet;

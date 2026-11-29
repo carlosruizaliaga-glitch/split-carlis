@@ -18,7 +18,7 @@
 
   // ---------- Datos ----------
   const CFG_ID = 'moneycfg';
-  const cfg = () => Object.assign({ budget: {}, skipGroups: [], contrib: {}, contribDay: 1, contribFrom: null, startBalance: 0, startDate: null }, S.get(CFG_ID) || {});
+  const cfg = () => Object.assign({ budget: {}, gbudget: {}, skipGroups: [], contrib: {}, contribDay: 1, contribFrom: null, startBalance: 0, startDate: null }, S.get(CFG_ID) || {});
   const putCfg = patch => S.put('moneycfg', Object.assign({ id: CFG_ID }, cfg(), patch));
   const txns = () => S.list('txn');
   const bills = () => S.list('bill').sort((a, b) => (a.day || 1) - (b.day || 1) || a.name.localeCompare(b.name, 'es'));
@@ -259,6 +259,8 @@
           ${isCur && left > 0 ? `<div class="muted">${euros(left / dl)}/día · ${dl} día${dl === 1 ? '' : 's'}</div>` : ''}</div></div>
         ${bar(t.spentT, t.pendT, t.budget)}
         ${t.pendT ? `<div class="muted" style="margin-top:6px">▨ ${euros(t.pendT)} de recibos aún por pasar este mes</div>` : ''}</div>`;
+      const gmv = monthMoves(m).map(x => Object.assign({ type: 'out' }, x));
+      h += `<div class="card"><b>Por supercategoría</b>${groupRows(gmv, `m:${m}|`, t.c.gbudget || {})}</div>`;
       h += `<div class="card list">${t.cats.sort((a, b) => ((t.spent[b] || 0) + (t.pend[b] || 0)) / t.c.budget[b] - ((t.spent[a] || 0) + (t.pend[a] || 0)) / t.c.budget[a]).map(k => {
         const c = catOf(k), sp = t.spent[k] || 0, pd = t.pend[k] || 0, bd = t.c.budget[k], pct = Math.round(sp / bd * 100);
         return `<div class="item tap" data-bc="${k}"><div class="emoji">${esc(c.emoji)}</div><div class="grow"><div class="row"><span class="grow ellipsis">${esc(c.name)}</span>
@@ -275,6 +277,7 @@
     view.innerHTML = h;
     bindMonthNav(view, d => { bMonth = d ? addMonths(bMonth, d) : App.monthOf(App.today()); });
     view.querySelectorAll('#editB').forEach(b => b.onclick = openBudgetEditor);
+    view.querySelectorAll('[data-go]').forEach(el => el.onclick = () => drill('home', el.dataset.go));
     view.querySelectorAll('[data-bc]').forEach(el => el.onclick = () => openCatDetail(el.dataset.bc, m));
     App.fabAction = () => openNewMove();
   }
@@ -320,6 +323,9 @@
       <button class="block small" id="sug" style="margin-top:8px">✨ Proponer con los últimos 3 meses y los recibos</button>
       <label>Qué gastos de Split cuentan</label><div class="chips">${App.groups().map(g => `<button data-sg="${g.id}" class="${skip.has(g.id) ? '' : 'on'}">${esc(g.emoji)} ${esc(g.name)}</button>`).join('')}</div>
       <div class="muted" style="font-size:12px;margin-top:4px">Por ejemplo, quita Viajes si no queréis que cuente en el presupuesto de casa. La cuenta común cuenta siempre.</div>
+      <label>Por supercategoría (opcional)</label><div class="list tight">${supers().map(g => `<div class="item"><div class="emoji">${esc(g.emoji)}</div><div class="grow ellipsis">${esc(g.name)}</div>
+        <input data-gbv="${g.id}" type="text" inputmode="decimal" autocomplete="off" style="width:96px;text-align:right" placeholder="—" value="${(c.gbudget || {})[g.id] > 0 ? c.gbudget[g.id] : ''}"></div>`).join('')}</div>
+      <label>Por categoría</label>
       <div class="list tight" id="bl" style="margin-top:10px"></div><div class="muted center" id="btot" style="margin:8px 0"></div>
       <div class="actions"><button id="cancel">Cancelar</button><button class="primary" id="ok">Guardar</button></div>`);
     const $ = s => sh.querySelector(s);
@@ -335,7 +341,8 @@
     $('#cancel').onclick = App.closeSheet;
     $('#ok').onclick = () => {
       const b = {}; Object.entries(vals).forEach(([k, v]) => { if (v > 0) b[k] = r2(v); });
-      putCfg({ budget: b, skipGroups: [...skip] }); App.closeSheet(); App.toast('Presupuesto guardado');
+      const gb = {}; sh.querySelectorAll('[data-gbv]').forEach(i => { const v = App.num(i.value); if (v > 0) gb[i.dataset.gbv] = r2(v); });
+      putCfg({ budget: b, gbudget: gb, skipGroups: [...skip] }); App.closeSheet(); App.toast('Presupuesto guardado');
     };
     draw();
   }
@@ -626,6 +633,37 @@
     g += `<line class="vzcross" x1="0" x2="0" y1="${T}" y2="${T + h}" style="stroke:${VZ.ink};display:none" stroke-width="1"/>`;
     return `<svg viewBox="0 0 ${W} ${H}" class="vz" role="img">${g}</svg>`;
   }
+  // Supercategoría de un movimiento: en Split, el grupo elegido al apuntar; si no, el de su categoría.
+  const gOf = x => x.grp !== undefined ? x.grp : (x.src === 'split' ? ((x.raw || x.ref || {}).group || null) : ((S.get(x.category) || {}).group || null));
+  const GCOLS = ['var(--vzi)', 'var(--vzo)', 'var(--vz3)', 'var(--vz4)', 'var(--vz5)', 'var(--vz6)'];
+  const supers = () => App.groups().filter(g => !g.archived || g.archived === 'false');
+  const gColor = id => { if (!id) return 'var(--muted)'; const i = App.groups().findIndex(g => g.id === id); return GCOLS[i % GCOLS.length] || 'var(--muted)'; };
+  const gInfo = id => id ? (S.get(id) ? { emoji: S.get(id).emoji, name: S.get(id).name } : { emoji: '📦', name: '¿?' }) : { emoji: '📦', name: 'Otros' };
+  function stackSvg(labels, series, tips, gos) {
+    const W = 340, H = 170, L = 30, B = 20, T = 8, w = W - L - 4, h = H - B - T;
+    const tots = labels.map((_, i) => series.reduce((a, s) => a + Math.max(0, s.values[i] || 0), 0));
+    const max = niceMax(Math.max(1, ...tots)), gw = w / labels.length, bw = Math.max(6, Math.min(26, gw - 8));
+    let g = '';
+    [0, 0.5, 1].forEach(f => { const y = T + h - f * h; g += `<line x1="${L}" x2="${W - 4}" y1="${y}" y2="${y}" style="stroke:var(--line)" stroke-width="1"/><text x="${L - 4}" y="${y + 3}" text-anchor="end">${kfmt(max * f)}</text>`; });
+    labels.forEach((lb, i) => {
+      const x = L + gw * i + (gw - bw) / 2; let y = T + h;
+      series.forEach(s => { const v = Math.max(0, s.values[i] || 0), bh = v / max * h; if (bh <= 0) return; y -= bh; g += `<rect x="${x}" y="${y}" width="${bw}" height="${Math.max(0.5, bh - 2)}" rx="2" style="fill:${s.color}"/>`; });
+      g += `<rect x="${L + gw * i}" y="${T}" width="${gw}" height="${h + B}" fill="transparent" class="vzhit" data-tip="${esc(tips[i])}"${gos && gos[i] ? ` data-go="${esc(gos[i])}"` : ''}/>`;
+      g += `<text x="${L + gw * i + gw / 2}" y="${H - 5}" text-anchor="middle">${esc(lb)}</text>`;
+    });
+    return `<svg viewBox="0 0 ${W} ${H}" class="vz" role="img">${g}</svg>`;
+  }
+  // Barra repartida por supercategoría + filas (gastado / presupuesto) que llevan a su lista.
+  function groupRows(list, goPrefix, budgets) {
+    const by = {}; list.filter(x => x.type === 'out').forEach(x => { const k = gOf(x) || '__none'; by[k] = r2((by[k] || 0) + x.amount); });
+    const keys = supers().map(g => g.id).filter(k => by[k] || (budgets || {})[k] > 0).concat(by.__none ? ['__none'] : []);
+    const tot = r2(keys.reduce((a, k) => a + Math.max(0, by[k] || 0), 0));
+    if (!keys.length) return '';
+    return `<div class="stack">${keys.filter(k => by[k] > 0).map(k => `<i style="flex:${by[k]};background:${gColor(k === '__none' ? null : k)}"></i>`).join('')}</div>
+      ${keys.map(k => { const gi = gInfo(k === '__none' ? null : k), sp = by[k] || 0, bd = (budgets || {})[k] || 0;
+        return `<div class="tap" data-go="${goPrefix}g:${k}" style="padding:5px 0"><div class="row" style="font-size:14px"><span class="sw" style="background:${gColor(k === '__none' ? null : k)}"></span><span class="grow">${esc(gi.emoji)} ${esc(gi.name)}</span>
+          <b class="${bd && sp > bd ? 'neg' : ''}">${euros(sp)}</b>${bd ? ` <span class="muted">/ ${euros(bd)}</span>` : ` <span class="muted" style="width:3em;text-align:right">${Math.round(sp / (tot || 1) * 100)}%</span>`}</div>${bd ? bar(sp, 0, bd) : ''}</div>`; }).join('')}`;
+  }
   const legend = items => `<div class="vzleg">${items.map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join('')}</div>`;
   // Tocar (o pasar el ratón) sobre una barra/punto muestra su dato debajo de la gráfica.
   function bindTips(root, onGo) {
@@ -658,7 +696,7 @@
     h += `<div class="card"><div class="row" style="text-align:center"><div class="grow tap" data-go="dir:out"><div class="muted">Gastado</div><b style="font-size:18px">${euros(totOut)}</b></div>
       <div class="grow"><div class="muted">Media al mes</div><b style="font-size:18px">${euros(totOut / withData)}</b></div>
       <div class="grow tap" data-go="dir:in"><div class="muted">Entró en la común</div><b style="font-size:18px">${euros(totIn)}</b></div></div></div>`;
-    h += analysisHtml(list, R.ms, { inName: 'Entradas', outName: 'Gastos', budget: c.budget || {}, balTitle: 'Saldo de la cuenta común', balPts: commonBalPts(R.from).filter(p => p.x <= R.to) });
+    h += analysisHtml(list, R.ms, { inName: 'Entradas', outName: 'Gastos', budget: c.budget || {}, gbudget: c.gbudget || {}, balTitle: 'Saldo de la cuenta común', balPts: commonBalPts(R.from).filter(p => p.x <= R.to) });
     const outC = R.ms.map(mm => sumM(mm, x => x.type === 'out' && x.src === 'common')), outS = R.ms.map(mm => sumM(mm, x => x.src === 'split'));
     h += `<div class="card vzbox"><b>Desde dónde se paga</b>${legend([['Cuenta común', VZ.inc], ['Split (lo paga uno)', VZ.out]])}
       ${barsSvg(lbl, [{ name: 'Común', color: VZ.inc, values: outC }, { name: 'Split', color: VZ.out, values: outS }], R.ms.map((m, i) => `${monthName(m)}: ${euros(outC[i])} desde la común · ${euros(outS[i])} en Split`), R.ms.map(m => `m:${m}|dir:out`))}
@@ -711,6 +749,7 @@
         ${mlineSvg(days, ser, Array.from({ length: days }, (_, i) => `Día ${i + 1}: ${i < upto ? `iba en ${euros(cNow[i])}` : 'aún no'} · mes anterior ${euros(cPrev[i])}${past.length ? ` · media ${euros(cAvg[i])}` : ''}`), Array.from({ length: days }, () => `m:${m}|dir:out`))}
         <div class="vztip muted">${proj != null ? `Al ritmo de la media, el mes acabará en unos <b>${euros(proj)}</b> (media: ${euros(avgEnd)})` : `Mes anterior: ${euros(cPrev[30])}`}</div></div>`;
     }
+    if (movs.some(x => x.type === 'out')) h += `<div class="card"><b>Por supercategoría</b>${groupRows(movs, `m:${m}|`, W.gbudget)}</div>`;
     const bc = catsOf(movs), avgC = {};
     past.forEach(mm => Object.entries(catsOf(inMonth(mm))).forEach(([k, v]) => { avgC[k] = (avgC[k] || 0) + v / past.length; }));
     const top = Object.keys(bc).filter(k => bc[k] > 0).sort((a, b) => bc[b] - bc[a]).slice(0, 6);
@@ -731,6 +770,15 @@
       <div class="vztip muted">Pasa el dedo para ver cada mes · toca para ver sus movimientos</div>
       <div class="savrow">${ms.map((mm, i) => { const s = r2(pin[i] - pout[i]); return `<div class="tap" data-go="m:${mm}"><em>${esc(lbl[i])}</em><b class="${s < 0 ? 'neg' : 'pos'}">${kfmt(s)}</b><span>${okPct(s, pin[i]) ? anaPct(s, pin[i]) + '%' : '—'}</span></div>`; }).join('')}</div>
       <div class="muted" style="font-size:12px">${esc(W.saveText || 'Lo que sobra (o falta) cada mes, en € y % de lo que entra')}</div></div>`;
+    // Supercategorías
+    const outs = per.filter(x => x.type === 'out');
+    if (outs.length) {
+      const gk = supers().map(g => g.id).filter(id => outs.some(x => gOf(x) === id)).concat(outs.some(x => !gOf(x)) ? ['__none'] : []);
+      const ser = gk.map(k => ({ name: gInfo(k === '__none' ? null : k).name, color: gColor(k === '__none' ? null : k), values: ms.map(mm => r2(outs.filter(x => (gOf(x) || '__none') === k && App.monthOf(x.date) === mm).reduce((a, x) => a + x.amount, 0))) }));
+      h += `<div class="card vzbox"><b>Por supercategoría</b><div class="muted" style="font-size:12px">Toca una para ver sus gastos</div>${groupRows(outs, '', W.gbudget ? Object.fromEntries(Object.entries(W.gbudget).map(([k, v]) => [k, v * ms.length])) : null)}
+        ${ms.length > 1 ? `${legend(ser.map(x => [x.name, x.color]))}${stackSvg(lbl, ser, ms.map((mm, i) => `${monthName(mm)}: ` + ser.map(x => `${x.name} ${euros(x.values[i])}`).join(' · ')), ms.map(mm => 'm:' + mm))}
+        <div class="vztip muted">Pasa el dedo para ver cada mes · toca para ver sus gastos</div>` : ''}</div>`;
+    }
     // Saldo
     const pts = W.balPts || [];
     if (pts.length > 1) {
@@ -784,17 +832,17 @@
   // Un estado de filtros por ámbito, compartido entre Gráficas y Movimientos.
   // period: 'm' (un mes) | '3' | '6' | '12' | 'y' (este año) | 'all' | 'custom'
   const FX = {};
-  const fNew = () => ({ period: '6', month: App.monthOf(App.today()), from: '', to: '', cat: '', dir: '', who: '', src: '', min: '', max: '', q: '', k: '', wd: '' });
+  const fNew = () => ({ period: '6', month: App.monthOf(App.today()), from: '', to: '', cat: '', grp: '', dir: '', who: '', src: '', min: '', max: '', q: '', k: '', wd: '' });
   const fState = scope => FX[scope] || (FX[scope] = fNew());
   const SCOPE_MOD = { home: 'budget', common: 'common', personal: 'personal' };
   const WD = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
   // Movimientos normalizados de cada ámbito.
   function scopeMovs(scope) {
-    if (scope === 'personal') return pMovs().map(x => ({ id: x.id, date: x.date, amount: x.amount, type: x.type, category: x.category, desc: x.desc || '', who: S.me(), src: 'personal', raw: x }));
-    const com = txns().map(t => ({ id: t.id, date: t.date, amount: t.amount, type: t.transfer ? 'move' : t.type, dir: t.type, category: t.category, desc: t.description || '', who: t.type === 'in' ? t.person || '' : '', src: 'common', raw: t }));
+    if (scope === 'personal') return pMovs().map(x => ({ id: x.id, date: x.date, amount: x.amount, type: x.type, dir: x.dir, category: x.category, grp: (S.get(x.category) || {}).group || null, desc: x.desc || '', who: S.me(), src: 'personal', raw: x }));
+    const com = txns().map(t => ({ id: t.id, date: t.date, amount: t.amount, type: t.transfer ? 'move' : t.type, dir: t.type, category: t.category, grp: (S.get(t.category) || {}).group || null, desc: t.description || '', who: t.type === 'in' ? t.person || '' : '', src: 'common', raw: t }));
     if (scope === 'common') return com;
     const skip = new Set(cfg().skipGroups || []);
-    return com.concat(App.expenses().filter(e => !skip.has(e.group) && !e.toCommon).map(e => ({ id: e.id, date: e.date, amount: expEur(e), type: 'out', category: e.category, desc: e.description || '', who: e.paidBy, src: 'split', raw: e })));
+    return com.concat(App.expenses().filter(e => !skip.has(e.group) && !e.toCommon).map(e => ({ id: e.id, date: e.date, amount: expEur(e), type: 'out', category: e.category, grp: e.group || null, desc: e.description || '', who: e.paidBy, src: 'split', raw: e })));
   }
   // Fechas y meses (para las gráficas) del periodo elegido.
   function fRange(F, list) {
@@ -814,13 +862,14 @@
     const o = opts || {}, q = norm(F.q), min = App.num(F.min), max = App.num(F.max);
     return list.filter(x => x.date >= R.from && x.date <= R.to
       && (o.noCat || !F.cat || x.category === F.cat)
+      && (!F.grp || (F.grp === '__none' ? !gOf(x) : gOf(x) === F.grp))
       && (!F.dir || (F.dir === 'out' ? x.type === 'out' : F.dir === 'in' ? x.type === 'in' : x.type === 'move'))
       && (!F.who || x.who === F.who) && (!F.src || x.src === F.src)
       && (!(min > 0) || Math.abs(x.amount) >= min) && (!(max > 0) || Math.abs(x.amount) <= max)
       && (!F.k || merchantKey(x.desc) === F.k) && (F.wd === '' || wdOf(x.date) === +F.wd)
       && (!q || norm(x.desc + ' ' + catOf(x.category).name).includes(q)));
   }
-  const fActive = F => [F.cat && ['cat', `${catOf(F.cat).emoji} ${catOf(F.cat).name}`], F.dir && ['dir', F.dir === 'out' ? 'Solo gastos' : F.dir === 'in' ? 'Solo entradas' : '🔁 Movimientos entre cuentas'],
+  const fActive = F => [F.grp && ['grp', `${gInfo(F.grp === '__none' ? null : F.grp).emoji} ${gInfo(F.grp === '__none' ? null : F.grp).name}`], F.cat && ['cat', `${catOf(F.cat).emoji} ${catOf(F.cat).name}`], F.dir && ['dir', F.dir === 'out' ? 'Solo gastos' : F.dir === 'in' ? 'Solo entradas' : '🔁 Movimientos entre cuentas'],
     F.who && ['who', (App.person(F.who) || {}).name || '¿?'], F.src && ['src', F.src === 'common' ? '🏦 Común' : '💶 Split'],
     F.min && ['min', `≥ ${F.min} €`], F.max && ['max', `≤ ${F.max} €`], F.q && ['q', `«${F.q}»`], F.k && ['k', `🏪 ${title(F.k)}`], F.wd !== '' && ['wd', `Los ${WD[+F.wd]}`]].filter(Boolean);
   function filterBar(scope) {
@@ -846,6 +895,7 @@
     const used = [...new Set(list.filter(x => x.type === 'out' || x.type === 'in').map(x => x.category).filter(Boolean))].sort((a, b) => (!!(S.get(a) || {}).inc - !!(S.get(b) || {}).inc) || catOf(a).name.localeCompare(catOf(b).name, 'es'));
     const seg = (key, opts) => `<div class="seg">${opts.map(([v, t]) => `<button data-fs="${key}|${v}" class="${(F[key] || '') === v ? 'on' : ''}">${t}</button>`).join('')}</div>`;
     const sh = App.sheet(`<h3>⚙️ Filtros</h3>
+      <label>Supercategoría</label>${seg('grp', [['', 'Todas']].concat(supers().map(g => [g.id, `${esc(g.emoji)} ${esc(g.name)}`])).concat([['__none', '📦 Otros']]))}
       <label>Categoría</label><select id="fcat"><option value="">Todas</option>${used.map(k => `<option value="${k}" ${F.cat === k ? 'selected' : ''}>${(S.get(k) || {}).inc ? '⬆ ' : ''}${esc(catOf(k).emoji)} ${esc(catOf(k).name)}</option>`).join('')}</select>
       <label>Tipo</label>${seg('dir', [['', 'Todo'], ['out', 'Gastos'], ['in', 'Entradas'], ['move', '🔁 Entre cuentas']])}
       ${scope !== 'personal' ? `<label>${scope === 'home' ? 'Quién pagó / aportó' : 'Quién aportó'}</label>${seg('who', [['', 'Todos']].concat(ps.map(p => [p.id, esc(p.name)])))}` : ''}
@@ -854,7 +904,7 @@
       <label>Buscar (comercio, texto…)</label><input id="fq" value="${esc(F.q)}" placeholder="Ej: Mercadona" autocomplete="off">
       <div class="actions"><button id="fclear">Quitar todos</button><button class="primary" id="fok">Aplicar</button></div>`);
     sh.querySelectorAll('[data-fs]').forEach(b => b.onclick = () => { const [k, v] = b.dataset.fs.split('|'); F[k] = v; sh.querySelectorAll(`[data-fs^="${k}|"]`).forEach(x => x.classList.toggle('on', x === b)); });
-    sh.querySelector('#fclear').onclick = () => { Object.assign(F, { cat: '', dir: '', who: '', src: '', min: '', max: '', q: '', k: '', wd: '' }); App.closeSheet(); App.render(); };
+    sh.querySelector('#fclear').onclick = () => { Object.assign(F, { grp: '', cat: '', dir: '', who: '', src: '', min: '', max: '', q: '', k: '', wd: '' }); App.closeSheet(); App.render(); };
     sh.querySelector('#fok').onclick = () => { Object.assign(F, { cat: sh.querySelector('#fcat').value, min: sh.querySelector('#fmin').value.trim(), max: sh.querySelector('#fmax').value.trim(), q: sh.querySelector('#fq').value.trim() }); App.closeSheet(); App.render(); };
   }
   // Ir de una gráfica a la lista: «m:2026-10|c:c-super|k:MERCADONA|w:4|max:10»
@@ -863,7 +913,7 @@
     const F = fState(scope);
     String(go || '').split('|').forEach(part => {
       const i = part.indexOf(':'), k = part.slice(0, i), v = part.slice(i + 1);
-      if (k === 'm') { F.period = 'm'; F.month = v; } else if (k === 'c') F.cat = v; else if (k === 'k') F.k = v; else if (k === 'w') F.wd = v;
+      if (k === 'm') { F.period = 'm'; F.month = v; } else if (k === 'c') F.cat = v; else if (k === 'g') F.grp = v; else if (k === 'k') F.k = v; else if (k === 'w') F.wd = v;
       else if (k === 'y') { F.period = 'custom'; F.from = v + '-01-01'; F.to = v + '-12-31'; }
       else if (k === 'max') F.max = v; else if (k === 'dir') F.dir = v; else if (k === 'who') F.who = v; else if (k === 'src') F.src = v;
     });
@@ -933,7 +983,7 @@
     for (let d = from, k = 0; d <= App.today() && k < 400; d = App.addDays(d, 1), k++) { if (byDay[d] != null) last = byDay[d]; if (last != null) pts.push({ x: d, y: last }); }
     return pts;
   }
-  const commonMovs = () => txns().map(t => ({ id: t.id, date: t.date, amount: t.amount, type: t.transfer ? 'move' : t.type, dir: t.type, category: t.category, desc: t.description || '', person: t.person, ref: t }));
+  const commonMovs = () => txns().map(t => ({ id: t.id, date: t.date, amount: t.amount, type: t.transfer ? 'move' : t.type, dir: t.type, category: t.category, grp: (S.get(t.category) || {}).group || null, desc: t.description || '', person: t.person, ref: t }));
 
   // ---------- Vista: Cuenta común ----------
   let cMonth = App.monthOf(App.today());
@@ -976,7 +1026,7 @@
       h += monthNav(m, 'c');
       h += `<div class="card"><div class="row" style="text-align:center"><div class="grow"><div class="muted">Entradas</div><b class="pos">${euros(inM)}</b></div><div class="grow"><div class="muted">Salidas</div><b>${euros(outM)}</b></div>
         <div class="grow"><div class="muted">${inM - outM >= 0 ? 'Sobra' : 'Falta'}</div><b class="${inM - outM < 0 ? 'neg' : 'pos'}">${euros(Math.abs(inM - outM))}</b></div></div></div>`;
-      h += pulseHtml(cAll, m, { title: 'En qué se va este mes' });
+      h += pulseHtml(cAll, m, { title: 'En qué se va este mes', gbudget: c.gbudget || {} });
       h += `<div class="btnrow" style="margin:4px 0 8px"><button class="small" id="impC">⬆️ Importar extracto</button><button class="small" id="expC">⬇️ Exportar CSV</button></div>`;
     }
     if (tab === 'charts') {
@@ -1325,18 +1375,18 @@
           <div class="stack">${parts.filter(p => p[1] > 0).map(p => `<i style="flex:${p[1]};background:${p[2]}" title="${esc(p[0])}"></i>`).join('')}</div>
           ${parts.map((p, pi) => `<div class="row tap" data-go="${pgo[pi]}" style="font-size:13px;padding:3px 0"><span class="sw" style="background:${p[2]}"></span><span class="grow">${p[0]}</span><b>${euros(p[1])}</b><span class="muted" style="width:3em;text-align:right">${pct(p[1], tot)}%</span></div>`).join('')}</div>`;
       }
-      h += pulseHtml(all, m, { title: 'En qué se te va este mes' });
+      h += pulseHtml(all, m, { title: 'En qué se te va este mes', gbudget: pCfg().gbudget || {} });
       const homeT = r2(movs.filter(x => x.type === 'home').reduce((a, x) => a + x.amount, 0));
       if (homeT) h += `<div class="muted center" style="margin:6px 0">🏠 ${euros(homeT)} salieron de tu cuenta para la casa (cuentan en «lo que pones en la común»)</div>`;
       h += `<div class="btnrow" style="margin-top:10px"><button class="small ghost" id="chPin">🔑 Cambiar PIN</button><button class="small ghost" id="bioSet" style="display:none">${bioGet(me) ? '👆 Huella activada ✓' : '👆 Abrir con huella'}</button></div>`;
     }
 
     if (tab === 'charts' && !empty) {
-      const F = fState('personal'), sm = all.map(x => ({ id: x.id, date: x.date, amount: x.amount, type: x.type, category: x.category, desc: x.desc || '', who: me, src: 'personal', bal: x.bal, bo: x.bo }));
+      const F = fState('personal'), sm = all.map(x => ({ id: x.id, date: x.date, amount: x.amount, type: x.type, category: x.category, grp: (S.get(x.category) || {}).group || null, desc: x.desc || '', who: me, src: 'personal', bal: x.bal, bo: x.bo }));
       const R = fRange(F, sm), fl = fApply(sm, F, R), ms = R.ms, lbl = ms.map(shortMonth);
       const pin = ms.map(mm => sumIn(fl.filter(x => App.monthOf(x.date) === mm))), pout = ms.map(mm => sumOut(fl.filter(x => App.monthOf(x.date) === mm)));
       h += filterBar('personal');
-      h += analysisHtml(fl, ms, { inName: 'Ingresos', outName: 'Gastos', saveText: 'Ahorro de cada mes (€ y % de lo que entra)', budget: pCfg().budget || {},
+      h += analysisHtml(fl, ms, { inName: 'Ingresos', outName: 'Gastos', saveText: 'Ahorro de cada mes (€ y % de lo que entra)', budget: pCfg().budget || {}, gbudget: pCfg().gbudget || {},
         balTitle: 'Saldo de tu cuenta', balPts: personalBalPts(all, R.from).filter(p => p.x <= R.to), balEmpty: 'Se verá cuando importes el extracto del banco (trae el saldo de cada día).' });
       // 7) Tu gasto total por mes
       const tP = pout, tS = ms.map(shareOf), tC = ms.map(contribOf);
@@ -1356,6 +1406,7 @@
       past.forEach(mm => Object.entries(catsOf(inMonth(mm))).forEach(([k, v]) => { avgC[k] = r2((avgC[k] || 0) + v / past.length); }));
       const cats = [...new Set(Object.keys(pb).filter(k => pb[k] > 0).concat(Object.keys(bc)))].sort((a, b) => (bc[b] || 0) - (bc[a] || 0));
       const budT = r2(Object.values(pb).reduce((a, x) => a + (x > 0 ? x : 0), 0)), spentB = r2(Object.keys(pb).filter(k => pb[k] > 0).reduce((a, k) => a + (bc[k] || 0), 0));
+      h += `<div class="card"><b>Por supercategoría</b>${groupRows(movs.map(x => Object.assign({}, x, { grp: (S.get(x.category) || {}).group || null })), `m:${m}|`, pCfg().gbudget || {}) || '<div class="muted">Sin gastos este mes.</div>'}</div>`;
       if (budT) h += `<div class="card"><div class="row"><b class="grow">Presupuesto del mes</b><b>${euros(spentB)} <span class="muted">/ ${euros(budT)}</span></b></div>${bar(spentB, 0, budT)}
         <div class="muted" style="font-size:12px;margin-top:4px">${budT - spentB >= 0 ? `Te quedan ${euros(budT - spentB)}` : `Te pasas ${euros(spentB - budT)}`} en las categorías con presupuesto</div></div>`;
       h += cats.length ? `<div class="card list">${cats.map(k => { const sp = bc[k] || 0, bd = pb[k] || 0; return `<div class="item tap" data-pbc="${k}"><div class="emoji">${esc(catOf(k).emoji)}</div><div class="grow">
@@ -1374,6 +1425,7 @@
     if (view.querySelector('#bioSet')) bioCan().then(ok => { const b = view.querySelector('#bioSet'); if (ok && b) { b.style.display = ''; b.onclick = bioSetup; } });
     view.querySelectorAll('[data-pm]').forEach(el => el.onclick = () => openPMov(all.find(x => x.id === el.dataset.pm)));
     view.querySelectorAll('[data-pbc]').forEach(el => el.onclick = openPBudget);
+    if (tab === 'budget') view.querySelectorAll('[data-go]').forEach(el => el.onclick = () => drill('personal', el.dataset.go));
     App.fabAction = () => openPMov(null);
   }
   let pRange = 6, pCat = null, pQuery = '', pFilter = '';
@@ -1485,15 +1537,18 @@
     draw();
   }
   function openPBudget() {
-    const vals = Object.assign({}, pCfg().budget || {});
-    const sh = App.sheet(`<h3>✏️ Mi presupuesto</h3><div class="muted">Cuánto quieres gastar al mes en cada categoría. Solo lo ves tú.</div>
-      <div class="list tight" style="margin-top:8px">${App.categories().map(k => `<div class="item"><div class="emoji">${esc(k.emoji)}</div><div class="grow ellipsis">${esc(k.name)}</div>
+    const vals = Object.assign({}, pCfg().budget || {}), gv = pCfg().gbudget || {};
+    const sh = App.sheet(`<h3>✏️ Mi presupuesto</h3><div class="muted">Cuánto quieres gastar al mes. Solo lo ves tú.</div>
+      <label>Por supercategoría (opcional)</label><div class="list tight">${supers().map(g => `<div class="item"><div class="emoji">${esc(g.emoji)}</div><div class="grow ellipsis">${esc(g.name)}</div>
+        <input data-gbv="${g.id}" type="text" inputmode="decimal" autocomplete="off" style="width:96px;text-align:right" placeholder="—" value="${gv[g.id] > 0 ? gv[g.id] : ''}"></div>`).join('')}</div>
+      <label>Por categoría</label><div class="list tight" style="margin-top:8px">${App.categories().map(k => `<div class="item"><div class="emoji">${esc(k.emoji)}</div><div class="grow ellipsis">${esc(k.name)}</div>
         <input data-bv="${k.id}" type="text" inputmode="decimal" autocomplete="off" style="width:96px;text-align:right" placeholder="—" value="${vals[k.id] > 0 ? vals[k.id] : ''}"></div>`).join('')}</div>
       <div class="actions"><button id="cancel">Cancelar</button><button class="primary" id="ok">Guardar</button></div>`);
     sh.querySelector('#cancel').onclick = App.closeSheet;
     sh.querySelector('#ok').onclick = async () => {
       const b = {}; sh.querySelectorAll('[data-bv]').forEach(i => { const v = App.num(i.value); if (v > 0) b[i.dataset.bv] = r2(v); });
-      App.closeSheet(); await vaultPut(`vc-${V.pid}`, { t: 'cfg', budget: b }); App.toast('Guardado (cifrado)');
+      const gb = {}; sh.querySelectorAll('[data-gbv]').forEach(i => { const v = App.num(i.value); if (v > 0) gb[i.dataset.gbv] = r2(v); });
+      App.closeSheet(); await vaultPut(`vc-${V.pid}`, Object.assign({}, pCfg(), { t: 'cfg', budget: b, gbudget: gb })); App.toast('Guardado (cifrado)');
     };
   }
   function changePin() {
