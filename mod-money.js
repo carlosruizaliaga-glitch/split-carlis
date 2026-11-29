@@ -100,9 +100,15 @@
     return { kind: 'expense', data: { id: rid, description: b.name, amount: r2(amount), currency: 'EUR', rate: 1, paidBy: b.account, date,
       group: b.group || (S.get('g-casa') ? 'g-casa' : (App.groups()[0] || {}).id), category: b.category, mode: 'equal', split, createdAt: Date.now(), recurring: b.id } };
   }
+  const EXTRA_CATS = [['c-tabaco', '🚬', 'Tabaco'], ['c-efectivo', '💵', 'Efectivo (cajero)'], ['c-impuestos', '🏛️', 'Impuestos y multas']];
+  function ensureCats() {
+    const miss = EXTRA_CATS.filter(c => !S.has(c[0]));
+    if (miss.length) S.putMany(miss.map((c, i) => ({ kind: 'category', data: { id: c[0], emoji: c[1], name: c[2], group: null, order: 40 + i } })));
+  }
   // Apunta solo lo fijo que ya ha llegado (y las aportaciones). Ids fijos: aunque lo hagan los dos móviles, sale uno.
   function runAuto() {
     const today = App.today(), cur = App.monthOf(today), changes = [];
+    ensureCats();
     changes.push(...repairBills());
     bills().forEach(b => {
       if (b.active === false || b.variable) return;
@@ -928,7 +934,7 @@
       ? `<div class="item tap" data-pm="${x.id}" style="opacity:.6"><div class="emoji">🏠</div><div class="grow"><div class="ellipsis">${esc(x.desc || 'De la casa')}</div><div class="muted">${esc(App.fmtDate(x.date))} · de la casa${x.txn ? ', apuntado en la común' : ''}, no cuenta aquí</div></div><span class="muted">${euros(x.amount)}</span></div>`
       : `<div class="item tap" data-pm="${x.id}"><div class="emoji">${x.type === 'in' ? '💰' : esc(catOf(x.category).emoji)}</div>
       <div class="grow"><div class="ellipsis">${esc(x.desc || (x.type === 'in' ? 'Ingreso' : catOf(x.category).name))}</div><div class="muted">${esc(App.fmtDate(x.date))}${owedOf(x) ? ` · 💶 a medias, te deben ${euros(owedOf(x))}` : ''}</div></div>
-      <b class="${x.type === 'in' ? 'pos' : ''}">${x.type === 'in' ? '+' : '−'}${euros(x.amount)}</b></div>`).join('')}</div>` : '<div class="card empty">Sin movimientos este mes.</div>');
+      <b class="${x.type === 'in' || x.amount < 0 ? 'pos' : ''}">${x.type === 'in' || x.amount < 0 ? '+' : '−'}${euros(Math.abs(x.amount))}${x.amount < 0 ? ' <span class="muted" style="font-weight:400">devolución</span>' : ''}</b></div>`).join('')}</div>` : '<div class="card empty">Sin movimientos este mes.</div>');
     h += `<div class="btnrow" style="margin-top:10px"><button class="small" id="impP">⬆️ Importar CSV del banco</button><button class="small" id="expP">⬇️ Exportar CSV</button></div>`;
     h += `<div class="btnrow" style="margin-top:10px"><button class="small ghost" id="chPin">🔑 Cambiar PIN</button><button class="small ghost" id="bioSet" style="display:none">${bioGet(me) ? '👆 Huella activada ✓' : '👆 Abrir con huella'}</button></div>`;
     view.innerHTML = h;
@@ -984,7 +990,7 @@
     $('#cancel').onclick = App.closeSheet;
     $('#ok').onclick = async () => {
       const v = App.num($('#amt').value);
-      if (!(v > 0)) { App.toast('Pon el importe'); return; }
+      if (!(v > 0) && !(prev.amount < 0 && v < 0)) { App.toast('Pon el importe'); return; }
       if (isOut() && !x.category) { App.toast('Elige una categoría'); return; }
       Object.assign(x, { amount: r2(v), desc: $('#desc').value.trim(), date: $('#date').value || App.today() });
       if (!isOut()) { x.category = null; mode = 'mine'; }
@@ -1149,11 +1155,25 @@
 
   // Comercio «limpio» para aprender reglas: sin «COMPRA EN», números de tarjeta, fechas…
   function merchantKey(desc) {
-    let t = norm(desc).replace(/^(COMPRA|PAGO|PAGO MOVIL|PAGO CON TARJETA|TRANSFERENCIA|RECIBO|BIZUM|ADEUDO|CARGO)( (EN|A|DE|EMITIDA|RECIBIDA|ENVIADO|RECIBIDO))*\s*/g, '')
+    let t = norm(desc).replace(/^(COMPRA|PAGO|PAGO MOVIL|PAGO CON TARJETA|TRANSFERENCIA|RECIBO|BIZUM|ADEUDO|CARGO)( (ENVIADO|RECIBIDO|EMITIDA|RECIBIDA|EN|A|DE)\b)*\s*/g, '')
       .replace(/\b(TARJ\.?|TARJETA)\b.*$/, '').replace(/\d{4,}/g, ' ').replace(/[^A-Z0-9Ñ ]/g, ' ').replace(/\s+/g, ' ').trim();
     return t.split(' ').filter(w => w.length > 1).slice(0, 3).join(' ');
   }
   const KW = [
+    [/UBER \*?EATS|GLOVO|JUST EAT|DELIVEROO/, 'c-restaurantes'],
+    [/FINQUES/, 'c-alquiler'],
+    [/ESTANCO|TABAC|EXPENDIDURIA|EXPENDEDURIA/, 'c-tabaco'],
+    [/REINTEGRO|CAJERO/, 'c-efectivo'],
+    [/TAXDOWN|AJUNT|AYUNTAMIENTO|AGENCIA TRIBUTARIA|\bAEAT\b|HACIENDA|\bDGT\b/, 'c-impuestos'],
+    [/SCOOT ALLIANCE|MOTOCAT|AUTO VILARDELL|PLENERGY|COOLTRA/, 'c-coche'],
+    [/TRIP\.COM/, 'c-alojamiento'],
+    [/BICING|T MOBILITAT|\bTMB\b|\bTFL\b/, 'c-transporte'],
+    [/MUY MUCHO/, 'c-muebles'],
+    [/SQ \*NUDES|HI CREAM|HELADER/, 'c-cafe'],
+    [/XARCUTERIA|XACUTERIA/, 'c-restaurantes'],
+    [/GOOGLE PLAY/, 'c-suscripciones'],
+    [/MAGORIA|ARANHA/, 'c-deporte'],
+    [/VETERINAR|CLINICA VET|MON ANIMAL/, 'c-monchi'],
     [/MERCADONA|LIDL|CARREFOUR|\bDIA\b|ALCAMPO|ALDI|EROSKI|AHORRAMAS|HIPERCOR|EL CORTE INGLES SUPER|SUPERCOR|CONSUM|BONPREU|CAPRABO|SIMPLY|SUPERMERC|FRUTER|CARNICER|PANADER|MAS Y MAS/, 'c-super'],
     [/IBERDROLA|ENDESA|NATURGY|HOLALUZ|OCTOPUS|REPSOL LUZ|TOTALENERGIES|CURENERGIA|LUCERA|PODO/, 'c-luz'],
     [/CANAL DE ISABEL|CANAL ISABEL|AQUALIA|AGUAS DE|EMASESA|AGBAR|EMAYA/, 'c-agua'],
@@ -1165,8 +1185,8 @@
     [/NETFLIX|SPOTIFY|HBO|\bMAX\b|DISNEY|PRIME VIDEO|AMAZON PRIME|APPLE\.COM|ICLOUD|GOOGLE ONE|YOUTUBE|DAZN|FILMIN|AUDIBLE/, 'c-suscripciones'],
     [/REPSOL|CEPSA|\bBP\b|GALP|SHELL|PLENOIL|BALLENOIL|PETRONOR|GASOLINER|ESTACION DE SERVICIO|E\.S\. /, 'c-coche'],
     [/PARKING|APARCAM|EMPARK|TELPARK|AUTOPISTA|PEAJE|VIA T|SER MADRID|EASYPARK/, 'c-parking'],
-    [/FARMACIA|PARAFARM|CLINICA|DENTAL|HOSPITAL|OPTICA|FISIO/, 'c-salud'],
-    [/RENFE|METRO DE|\bEMT\b|CABIFY|UBER|\bBOLT\b|FREENOW|ALSA|AVLO|OUIGO|IRYO|CONSORCIO TRANSPORTES|TAXI/, 'c-transporte'],
+    [/FARMACIA|PARAFARM|CLINICA|DENTAL|HOSPITAL(?!ET)|OPTICA|FISIO/, 'c-salud'],
+    [/RENFE|METRO DE|\bEMT\b|CABIFY|UBER|\bBOLT\b|FREENOW|\bALSA\b|AVLO|OUIGO|IRYO|CONSORCIO TRANSPORTES|TAXI/, 'c-transporte'],
     [/IBERIA|RYANAIR|VUELING|EASYJET|AIR EUROPA|VOLOTEA|TRANSAVIA|LUFTHANSA/, 'c-vuelos'],
     [/BOOKING|AIRBNB|HOTEL|HOSTAL|EXPEDIA|NH HOT|MELIA/, 'c-alojamiento'],
     [/KIWOKO|TIENDANIMAL|ZOOPLUS|VETERINAR|MASCOT|ANIMAL/, 'c-monchi'],
@@ -1184,6 +1204,7 @@
   ];
   // Categorías de ING → las vuestras (por si no hay palabra clave).
   const INGMAP = [
+    [/BILLETES/, 'c-vuelos'], [/ESTANCO|TABACO/, 'c-tabaco'], [/CAJERO/, 'c-efectivo'], [/IMPUESTO|TASA|MULTA/, 'c-impuestos'], [/CARSHARING/, 'c-transporte'],
     [/SUPERMERCADO|ALIMENTACION/, 'c-super'], [/LUZ|ELECTRICIDAD/, 'c-luz'], [/AGUA/, 'c-agua'], [/\bGAS\b/, 'c-gas'],
     [/TELEFONO|INTERNET|MOVIL|TELECOMUNIC/, 'c-internet'], [/ALQUILER|HIPOTECA/, 'c-alquiler'], [/COMUNIDAD/, 'c-comunidad'], [/SEGURO/, 'c-seguros'],
     [/RESTAURANTE|COMIDA FUERA/, 'c-restaurantes'], [/CAFETERIA/, 'c-cafe'], [/BAR/, 'c-bares'], [/COMBUSTIBLE|GASOLINA|CARBURANTE/, 'c-coche'], [/PARKING|PEAJE/, 'c-parking'],
@@ -1204,17 +1225,22 @@
   }
   // rules: [{ k: «comercio limpio», cat, type: 'in'|'out', person }]
   function classify(r, acc, rules) {
-    const d = norm(r.desc + ' ' + (r.comment || '')), key = merchantKey(r.desc), type = r.amount > 0 ? 'in' : 'out';
+    const d = norm(r.desc + ' ' + (r.comment || '')), key = merchantKey(r.desc), ic = norm(r.ingCat);
+    // En la personal, una devolución es un gasto en negativo (resta en su categoría), no un ingreso.
+    const refund = acc === 'personal' && r.amount > 0 && /DEVOLUCION|ABONO COMPRA/.test(d);
+    const type = r.amount > 0 && !refund ? 'in' : 'out', extra = refund ? { refund: true } : {};
     const rule = (rules || []).find(x => x.k && (x.k === key || d.includes(x.k)) && (x.type || type) === type);
-    if (rule) return { type, category: type === 'out' ? (rule.cat === '__home' ? '__home' : catOk(rule.cat)) : null, person: rule.person || null, how: 'regla' };
+    if (rule) return Object.assign({ type, category: type === 'out' ? (rule.cat === '__home' ? '__home' : catOk(rule.cat)) : null, person: rule.person || null, how: 'regla' }, extra);
+    // Traspasos entre tus propias cuentas: ni ingreso ni gasto (salen desmarcados).
+    if (acc === 'personal' && (/TRASPASO ENTRE CUENTAS|MOVIMIENTOS EXCLUIDOS/.test(ic) || /^TRASPASO (RECIBIDO|INTERNO|EMITIDO)/.test(d)))
+      return { type, category: null, skip: true, how: 'traspaso entre tus cuentas' };
     if (type === 'in') {
       if (acc === 'common') { const p = App.people().find(pp => d.includes(norm(pp.name))); if (p) return { type, person: p.id, how: 'persona' }; }
       return { type, person: null, how: '' };
     }
-    for (const [re, cat] of KW) if (re.test(d) && catOk(cat)) return { type, category: cat, how: 'comercio' };
-    const ic = norm(r.ingCat);
-    if (ic) for (const [re, cat] of INGMAP) if (re.test(ic) && catOk(cat)) return { type, category: cat, how: 'ING' };
-    return { type, category: null, how: '' };
+    for (const [re, cat] of KW) if (re.test(d) && catOk(cat)) return Object.assign({ type, category: cat, how: 'comercio' }, extra);
+    if (ic) for (const part of ic.split(' / ').reverse().concat(ic)) for (const [re, cat] of INGMAP) if (re.test(part) && catOk(cat)) return Object.assign({ type, category: cat, how: 'ING' }, extra);
+    return Object.assign({ type, category: null, how: '' }, extra);
   }
 
   // Excel de ING (.xls/.xlsx): se pasa a CSV en el propio móvil con SheetJS (se descarga solo la primera vez que hace falta).
@@ -1242,6 +1268,7 @@
   // acc: 'common' | 'personal'
   function openImport(acc) {
     if (acc === 'personal' && !V.key) { App.toast('Abre primero tu parte personal'); return; }
+    ensureCats();
     const sh = App.sheet(`<h3>⬆️ Importar movimientos · ${acc === 'common' ? '🏦 Común' : '🔒 Personal'}</h3>
       <div class="muted">En la web de ING: la cuenta → Movimientos → descargar (vale el Excel tal cual o CSV). Lo ya importado no se repite.</div>
       <input type="file" id="file" accept=".csv,.xls,.xlsx,text/csv,text/plain,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none">
@@ -1276,8 +1303,9 @@
     // ¿Es dinero de la casa? Un recibo de la común que te cobran a ti, o una aportación tuya a la común.
     const homeWhy = r => {
       if (acc !== 'personal' || r.amount >= 0) return '';
+      if (/DEVOLUCION/.test(norm(r.desc))) return '';
       const a = Math.abs(r.amount), m = App.monthOf(r.date);
-      const b = bills().find(x => x.via === me && [m, addMonths(m, -1), addMonths(m, 1)].some(mm => near(r.date, dayOf(mm, x.day), 6))
+      const b = bills().find(x => x.via === me && [m, addMonths(m, -1), addMonths(m, 1)].some(mm => near(r.date, dayOf(mm, x.day), 12))
         && (Math.abs((x.amount || 0) - a) < 0.011 || txns().some(t => t.bill === x.id && Math.abs(t.amount - a) < 0.011 && near(t.date, r.date, 6))));
       if (b) return `recibo «${b.name}» de la común`;
       const t = myIn.find(t => Math.abs(t.amount - a) < 0.011 && near(t.date, r.date, 6));
@@ -1289,7 +1317,8 @@
     const items = rows.map(r => {
       const id = rowId(acc, r), cl = classify(r, acc, rules), why = homeWhy(r);
       if (why) Object.assign(cl, { category: '__home', how: why });
-      return Object.assign({ id, on: true, dup: existing(id), cl0: Object.assign({}, cl) }, r, cl);
+      if (why) cl.skip = false;
+      return Object.assign({ id, on: !cl.skip, dup: existing(id), cl0: Object.assign({}, cl) }, r, cl);
     });
     // Posibles duplicados con Split (gasto de la común ya apuntado en Split): mismo importe ±3 días.
     if (acc === 'common') items.forEach(it => {
@@ -1372,7 +1401,7 @@
       App.toast('⏳ Cifrando…');
       for (const it of list) {
         const home = it.type === 'out' && it.category === '__home';
-        await vaultPut(it.id, { t: 'mov', date: it.date, amount: r2(Math.abs(it.amount)), type: home ? 'home' : it.type, category: it.type === 'out' && !home ? (it.category || 'c-otros') : null, desc: it.note || it.desc, src: 'ing' });
+        await vaultPut(it.id, { t: 'mov', date: it.date, amount: r2(Math.abs(it.amount)) * (it.refund ? -1 : 1), type: home ? 'home' : it.type, category: it.type === 'out' && !home ? (it.category || 'c-otros') : null, desc: it.note || it.desc, src: 'ing' });
       }
       const pc = pCfg();
       await vaultPut(`vc-${V.pid}`, Object.assign({}, pc, { t: 'cfg', rules: merge(pc.rules, learned) }));
