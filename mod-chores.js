@@ -257,6 +257,9 @@
   function cleanupOld() {
     const old = occs().filter(o => !o.meal && !o.started && !o.doneAt && isPastWeek(o.week));
     if (old.length) S.putMany(old.map(o => ({ kind: 'chorewk', data: o, deleted: true })));
+    // Hechas y puestas «a los dos» después: la hicieron los dos (puntos a medias).
+    const fix = occs().filter(o => o.doneAt && (o.plus || []).length && !(o.doneWith || []).length && doer(o) === o.who);
+    if (fix.length) S.putMany(fix.map(o => ({ kind: 'chorewk', data: Object.assign({}, o, { doneWith: o.plus.slice() }) })));
   }
   function scheduleEnsure() {
     clearTimeout(ensureT);
@@ -325,7 +328,7 @@
     if (o.meal) { const m = S.get(o.meal), r = m && S.get(m.recipe); sub = m ? `${App.mealDef(m.meal).emoji} ${esc(App.mealDef(m.meal).name)}${r ? ': ' + esc(r.name) : ''}` : ''; }
     else if (c.link === 'shop') { const n = App.shopItems().filter(i => !i.checked).length; sub = `🛒 ${n} producto${n === 1 ? '' : 's'} en la lista`; }
     if (opts && opts.showDay) sub = `${DAY_NAMES[(new Date(o.date + 'T12:00:00').getDay() + 6) % 7]}${sub ? ' · ' + sub : ''}`;
-    if (dn && dn.length > 1) sub += `${sub ? ' · ' : ''}👥 juntos, ${fpt(share(o, dn))} pts c/u`;
+    if (dn && dn.length > 1) sub += `${sub ? ' · ' : ''}👥 ${esc(names(dn))} · ${fpt(share(o, dn))} pts c/u`;
     else if (dn && dn[0] !== o.who) sub += `${sub ? ' · ' : ''}la hizo ${esc(App.person(dn[0]).name)}`;
     else if (!dn && tm.length > 1) sub += `${sub ? ' · ' : ''}👥 ${esc(names(tm))}`;
     if (!o.doneAt && o.date === today && App.extras) { const hnt = App.extras.choreHint(c); if (hnt) sub += `${sub ? ' · ' : ''}${hnt}`; }
@@ -333,7 +336,7 @@
     return `<div class="chrow${o.doneAt ? ' done' : ''}${o.skip ? ' skip' : ''}${late ? ' late' : ''}" data-row="${o.id}">
       <button class="chk${o.doneAt ? ' on' : ''}" data-cd="${o.id}" aria-label="Hecha">${o.doneAt ? '✓' : ''}</button>
       <div class="grow tap" data-co="${o.id}"><div class="ellipsis nm">${esc(c.emoji)} ${esc(c.name)}</div>${sub || late ? `<div class="muted ellipsis">${late ? 'sin hacer' + (sub ? ' · ' : '') : ''}${sub}</div>` : ''}</div>
-      <span class="ptspill">+${o.w || 1}</span>
+      <span class="ptspill">+${(dn || tm).length > 1 ? fpt(share(o, dn || tm)) + '×' + (dn || tm).length : o.w || 1}</span>
       <button class="avbtn" data-cw="${o.id}" aria-label="Cambiar persona">${avs(dn || tm)}</button></div>`;
   }
   function bindRows(root) {
@@ -445,7 +448,7 @@
         <div class="muted">${esc(freqText(c))} · ${o.w || 1} punto${(o.w || 1) === 1 ? '' : 's'}</div></div></div>
       ${r ? `<div class="alert ok tap" id="goRecipe" style="margin-top:12px"><div class="emoji">${esc(r.emoji)}</div><div class="grow"><b>${esc(r.name)}</b><div class="muted">${esc(App.mealDef(m.meal).name)} · ${m.servings || 2} personas</div></div><span class="muted">Ver receta ›</span></div>` : ''}
       ${c.link === 'shop' ? `<div class="alert ok tap" id="goShop" style="margin-top:12px"><div class="emoji">🛒</div><div class="grow"><b>Lista de la compra</b><div class="muted">Se marca sola al «Terminar compra»</div></div><span class="muted">Ir ›</span></div>` : ''}
-      <label>Le toca a</label><div class="seg">${ps.map(p => `<button data-who="${p.id}" class="${team(o).length === 1 && p.id === o.who ? 'on' : ''}">${esc(p.name)}</button>`).join('')}${ps.length > 1 ? `<button data-who="*" class="${team(o).length > 1 ? 'on' : ''}">👥 ${ps.length > 2 ? 'Todos' : 'Los dos'}</button>` : ''}</div>
+      ${o.doneAt ? '' : `<label>Le toca a</label><div class="seg">${ps.map(p => `<button data-who="${p.id}" class="${team(o).length === 1 && p.id === o.who ? 'on' : ''}">${esc(p.name)}</button>`).join('')}${ps.length > 1 ? `<button data-who="*" class="${team(o).length > 1 ? 'on' : ''}">👥 ${ps.length > 2 ? 'Todos' : 'Los dos'}</button>` : ''}</div>`}
       <label>Día</label><select id="day" ${o.meal ? 'disabled' : ''}>${dates.map((d, i) => `<option value="${d}" ${d === o.date ? 'selected' : ''}>${DAY_NAMES[i]} ${esc(fmtShort(d))}</option>`).join('')}</select>
       ${o.meal ? '<div class="muted" style="margin-top:4px">El día lo marca el menú.</div>' : ''}
       ${o.doneAt ? `<label>La hizo</label><div class="seg">${ps.map(p => `<button data-by="${p.id}" class="${doers(o).length === 1 && p.id === doer(o) ? 'on' : ''}">${esc(p.name)}</button>`).join('')}${ps.length > 1 ? `<button data-by="*" class="${doers(o).length > 1 ? 'on' : ''}">👥 Juntos</button>` : ''}</div>
@@ -463,7 +466,7 @@
     });
     sh.querySelectorAll('[data-by]').forEach(b => b.onclick = () => {
       const cur = S.get(o.id) || o, d = doer(cur);
-      upd(b.dataset.by === '*' ? { doneWith: allIds.filter(id => id !== d) } : { doneBy: b.dataset.by, doneWith: [] });
+      upd(b.dataset.by === '*' ? { doneWith: allIds.filter(id => id !== d), plus: allIds.filter(id => id !== cur.who) } : { doneBy: b.dataset.by, doneWith: [], plus: [] });
       sh.querySelectorAll('[data-by]').forEach(x => x.classList.toggle('on', x === b));
     });
     if ($('#doneBoth')) $('#doneBoth').onclick = () => { App.closeSheet(); setDone(o, true, o.who, allIds.filter(id => id !== o.who)); };
