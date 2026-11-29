@@ -3,3 +3,9 @@ test.html
 test-fake.snippet
 old-*.js
 test-old.html
+
+# Extractos del banco: nunca a GitHub
+import/
+*.csv
+*.xls
+*.xlsx

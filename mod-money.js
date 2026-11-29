@@ -519,6 +519,7 @@
       if (pb.length) h += `<div class="card"><div class="hhead"><span class="grow">🧾 Recibos por pasar</span><span class="muted">${euros(pend.out)}</span></div>
         ${pb.map(x => `<div class="item tap" data-pb="${x.bill.id}"><div class="daynum">${+x.date.slice(8)}</div><div class="emoji">${esc(x.bill.emoji || '🧾')}</div><div class="grow">${esc(x.bill.name)}${x.st === 'due' ? ' <span class="pill neg">confirmar</span>' : ''}</div><span>${x.bill.variable ? '≈ ' : ''}${euros(x.amount)}</span></div>`).join('')}</div>`;
     }
+    h += `<div class="btnrow" style="margin:4px 0 8px"><button class="small" id="impC">⬆️ Importar CSV del banco</button><button class="small" id="expC">⬇️ Exportar CSV</button></div>`;
     h += monthNav(m, 'c');
     h += `<div class="muted center">Entradas ${euros(inM)} · Salidas ${euros(outM)}</div>`;
     h += list.length ? `<div class="card list">${list.map(t => {
@@ -530,6 +531,8 @@
     view.innerHTML = h;
     bindMonthNav(view, d => { cMonth = d ? addMonths(cMonth, d) : App.monthOf(App.today()); });
     if (view.querySelector('#cfgBtn')) view.querySelector('#cfgBtn').onclick = openCommonSetup;
+    view.querySelector('#impC').onclick = () => openImport('common');
+    view.querySelector('#expC').onclick = () => exportMoves('common');
     if (view.querySelector('#addIn')) view.querySelector('#addIn').onclick = () => openTxn(null, 'in');
     view.querySelectorAll('[data-tx]').forEach(el => el.onclick = () => openTxn(S.get(el.dataset.tx)));
     view.querySelectorAll('[data-pb]').forEach(el => el.onclick = () => openBillMonth(S.get(el.dataset.pb), App.monthOf(App.today())));
@@ -723,12 +726,15 @@
     h += `<h2>Movimientos</h2>` + (movs.length ? `<div class="card list">${movs.map(x => `<div class="item tap" data-pm="${x.id}"><div class="emoji">${x.type === 'in' ? '💰' : esc(catOf(x.category).emoji)}</div>
       <div class="grow"><div class="ellipsis">${esc(x.desc || (x.type === 'in' ? 'Ingreso' : catOf(x.category).name))}</div><div class="muted">${esc(App.fmtDate(x.date))}</div></div>
       <b class="${x.type === 'in' ? 'pos' : ''}">${x.type === 'in' ? '+' : '−'}${euros(x.amount)}</b></div>`).join('')}</div>` : '<div class="card empty">Sin movimientos este mes.</div>');
+    h += `<div class="btnrow" style="margin-top:10px"><button class="small" id="impP">⬆️ Importar CSV del banco</button><button class="small" id="expP">⬇️ Exportar CSV</button></div>`;
     h += `<button class="small ghost block" id="chPin" style="margin-top:10px">🔑 Cambiar PIN</button>`;
     view.innerHTML = h;
     bindMonthNav(view, d => { pMonth = d ? addMonths(pMonth, d) : App.monthOf(App.today()); });
     view.querySelector('#lock').onclick = lock;
     view.querySelector('#pBud').onclick = openPBudget;
     view.querySelector('#chPin').onclick = changePin;
+    view.querySelector('#impP').onclick = () => openImport('personal');
+    view.querySelector('#expP').onclick = () => exportMoves('personal');
     view.querySelectorAll('[data-pm]').forEach(el => el.onclick = () => openPMov(pMovs().find(x => x.id === el.dataset.pm)));
     view.querySelectorAll('[data-pbc]').forEach(el => el.onclick = openPBudget);
     App.fabAction = () => openPMov(null);
@@ -828,6 +834,273 @@
   function bindHome(root) {
     root.querySelectorAll('[data-hb]').forEach(el => el.onclick = ev => { ev.stopPropagation(); openBillMonth(S.get(el.dataset.hb), App.monthOf(App.today())); });
   }
+
+  // ---------- Importar / exportar CSV del banco (ING) ----------
+  // Lee el CSV de movimientos de ING (u otro parecido: fecha, descripción, importe…), no duplica lo ya
+  // importado (id fijo según fecha, importe, descripción y saldo), propone categoría y deja revisar antes de guardar.
+  // Clasificación: 1) reglas aprendidas al corregir, 2) palabras clave de comercios, 3) categoría que trae ING.
+  const norm = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+  function splitCsvLine(line, sep) {
+    const out = []; let cur = '', q = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (q) { if (ch === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
+      else if (ch === '"') q = true;
+      else if (ch === sep) { out.push(cur); cur = ''; }
+      else cur += ch;
+    }
+    out.push(cur);
+    return out.map(x => x.trim());
+  }
+  const parseAmount = v => {
+    let t = String(v || '').replace(/[€\s ]/g, '').replace('−', '-');
+    if (!t) return NaN;
+    if (t.includes(',') && t.includes('.')) t = t.lastIndexOf(',') > t.lastIndexOf('.') ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+    else if (t.includes(',')) t = t.replace(',', '.');
+    return parseFloat(t);
+  };
+  const parseDate = v => {
+    const t = String(v || '').trim();
+    let m = t.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/);
+    if (m) { const y = m[3].length === 2 ? '20' + m[3] : m[3]; return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; }
+    m = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
+  };
+  function parseBankCsv(text) {
+    const lines = text.replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim());
+    // La cabecera es la primera línea que tiene «importe» y alguna «fecha/valor».
+    let hi = -1, sep = ';';
+    for (let i = 0; i < Math.min(lines.length, 40); i++) {
+      const n = norm(lines[i]);
+      if (n.includes('IMPORTE') && /FECHA|VALOR|F\. ?VALOR/.test(n)) { hi = i; break; }
+    }
+    if (hi < 0) throw new Error('No encuentro la cabecera (columnas Fecha e Importe). ¿Es el CSV de movimientos?');
+    const hl = lines[hi];
+    sep = [';', ',', '\t'].map(s => [s, hl.split(s).length]).sort((a, b) => b[1] - a[1])[0][0];
+    const head = splitCsvLine(hl, sep).map(norm);
+    const col = re => head.findIndex(h => re.test(h));
+    const c = { date: col(/F\.? ?VALOR|FECHA/), cat: col(/^CATEGORIA/), sub: col(/SUBCATEG/), desc: col(/DESCRIP|CONCEPTO/), com: col(/COMENTARIO/), amt: col(/IMPORTE/), bal: col(/SALDO/) };
+    if (c.date < 0 || c.amt < 0) throw new Error('Faltan las columnas de fecha o importe');
+    const rows = [];
+    for (let i = hi + 1; i < lines.length; i++) {
+      const f = splitCsvLine(lines[i], sep);
+      const date = parseDate(f[c.date]), amount = parseAmount(f[c.amt]);
+      if (!date || !isFinite(amount) || !amount) continue;
+      rows.push({ date, amount: r2(amount), desc: c.desc >= 0 ? f[c.desc] : '', ingCat: [c.cat >= 0 ? f[c.cat] : '', c.sub >= 0 ? f[c.sub] : ''].filter(Boolean).join(' / '),
+        comment: c.com >= 0 ? f[c.com] : '', balance: c.bal >= 0 ? parseAmount(f[c.bal]) : null });
+    }
+    // Mismo movimiento repetido en el día (dos cafés iguales): se numeran para que no se tomen por duplicados.
+    const seen = {};
+    rows.forEach(r => { const k = r.date + '|' + r.amount + '|' + norm(r.desc); seen[k] = (seen[k] || 0) + 1; r.n = seen[k]; });
+    return rows;
+  }
+  function hashStr(s) { let h1 = 0x811c9dc5, h2 = 0; for (let i = 0; i < s.length; i++) { h1 = Math.imul(h1 ^ s.charCodeAt(i), 16777619); h2 = (h2 * 31 + s.charCodeAt(i)) | 0; } return (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36); }
+  const rowId = (acc, r) => (acc === 'personal' ? 'ving' : 'ing') + hashStr([acc, r.date, r.amount, norm(r.desc), r.n].join('|'));
+
+  // Comercio «limpio» para aprender reglas: sin «COMPRA EN», números de tarjeta, fechas…
+  function merchantKey(desc) {
+    let t = norm(desc).replace(/^(COMPRA|PAGO|PAGO MOVIL|PAGO CON TARJETA|TRANSFERENCIA|RECIBO|BIZUM|ADEUDO|CARGO)( (EN|A|DE|EMITIDA|RECIBIDA|ENVIADO|RECIBIDO))*\s*/g, '')
+      .replace(/\b(TARJ\.?|TARJETA)\b.*$/, '').replace(/\d{4,}/g, ' ').replace(/[^A-Z0-9Ñ ]/g, ' ').replace(/\s+/g, ' ').trim();
+    return t.split(' ').filter(w => w.length > 1).slice(0, 3).join(' ');
+  }
+  const KW = [
+    [/MERCADONA|LIDL|CARREFOUR|\bDIA\b|ALCAMPO|ALDI|EROSKI|AHORRAMAS|HIPERCOR|EL CORTE INGLES SUPER|SUPERCOR|CONSUM|BONPREU|CAPRABO|SIMPLY|SUPERMERC|FRUTER|CARNICER|PANADER|MAS Y MAS/, 'c-super'],
+    [/IBERDROLA|ENDESA|NATURGY|HOLALUZ|OCTOPUS|REPSOL LUZ|TOTALENERGIES|CURENERGIA|LUCERA|PODO/, 'c-luz'],
+    [/CANAL DE ISABEL|CANAL ISABEL|AQUALIA|AGUAS DE|EMASESA|AGBAR|EMAYA/, 'c-agua'],
+    [/NEDGIA|MADRILENA RED DE GAS|GAS NATURAL|BUTANO/, 'c-gas'],
+    [/MOVISTAR|TELEFONICA|VODAFONE|ORANGE|\bDIGI\b|PEPEPHONE|LOWI|\bO2\b|JAZZTEL|MASMOVIL|YOIGO|SIMYO|FINETWORK/, 'c-internet'],
+    [/COMUNIDAD (DE )?PROP|CDAD PROP|ADMINISTRACION DE FINCAS/, 'c-comunidad'],
+    [/ALQUILER|ARRENDAM|RENTA VIVIENDA/, 'c-alquiler'],
+    [/MAPFRE|\bAXA\b|MUTUA|LINEA DIRECTA|ALLIANZ|GENERALI|SANTALUCIA|OCASO|REALE|ZURICH|SEGURO/, 'c-seguros'],
+    [/NETFLIX|SPOTIFY|HBO|\bMAX\b|DISNEY|PRIME VIDEO|AMAZON PRIME|APPLE\.COM|ICLOUD|GOOGLE ONE|YOUTUBE|DAZN|FILMIN|AUDIBLE/, 'c-suscripciones'],
+    [/REPSOL|CEPSA|\bBP\b|GALP|SHELL|PLENOIL|BALLENOIL|PETRONOR|GASOLINER|ESTACION DE SERVICIO|E\.S\. /, 'c-coche'],
+    [/PARKING|APARCAM|EMPARK|TELPARK|AUTOPISTA|PEAJE|VIA T|SER MADRID|EASYPARK/, 'c-parking'],
+    [/FARMACIA|PARAFARM|CLINICA|DENTAL|HOSPITAL|OPTICA|FISIO/, 'c-salud'],
+    [/RENFE|METRO DE|\bEMT\b|CABIFY|UBER|\bBOLT\b|FREENOW|ALSA|AVLO|OUIGO|IRYO|CONSORCIO TRANSPORTES|TAXI/, 'c-transporte'],
+    [/IBERIA|RYANAIR|VUELING|EASYJET|AIR EUROPA|VOLOTEA|TRANSAVIA|LUFTHANSA/, 'c-vuelos'],
+    [/BOOKING|AIRBNB|HOTEL|HOSTAL|EXPEDIA|NH HOT|MELIA/, 'c-alojamiento'],
+    [/KIWOKO|TIENDANIMAL|ZOOPLUS|VETERINAR|MASCOT|ANIMAL/, 'c-monchi'],
+    [/IKEA|LEROY|MAISONS DU MONDE|ZARA HOME|KAVE HOME|CONFORAMA|JYSK/, 'c-muebles'],
+    [/BRICO|FERRETER|BAUHAUS|FONTANER|ELECTRICISTA|CERRAJER/, 'c-reparaciones'],
+    [/DRUGSTORE|DROGUER|PRIMOR|DRUNI|CLAREL|LIMPIEZA/, 'c-limpieza'],
+    [/PELUQUER|BARBER|ESTETICA|SEPHORA|DOUGLAS/, 'c-cuidado'],
+    [/ZARA\b|PRIMARK|H&M|HM |MANGO|PULL|BERSHKA|DECATHLON|UNIQLO|NIKE|ADIDAS|SPRINGFIELD|CORTEFIEL|VINTED/, 'c-ropa'],
+    [/GIMNASIO|\bGYM\b|BASIC FIT|ALTAFIT|MCFIT|FITNESS|PADEL|DEPORT/, 'c-deporte'],
+    [/CINE|YELMO|CINESA|KINEPOLIS|TEATRO|TICKETMASTER|ENTRADAS|FEVER/, 'c-cine'],
+    [/STARBUCKS|CAFETER|COFFEE|\bCAFE\b/, 'c-cafe'],
+    [/BAR |CERVECER|TABERNA|PUB |COPAS/, 'c-bares'],
+    [/RESTAUR|BURGER|MCDONALD|TELEPIZZA|DOMINO|GLOVO|JUST EAT|UBER EATS|DELIVEROO|PIZZ|SUSHI|KEBAB|VIPS|GOIKO|FOSTER|TAPAS|ASADOR|MESON/, 'c-restaurantes'],
+    [/AMAZON|AMZN|ALIEXPRESS|EL CORTE INGLES|FNAC|MEDIA ?MARKT|PCCOMPONENTES/, 'c-otros']
+  ];
+  // Categorías de ING → las vuestras (por si no hay palabra clave).
+  const INGMAP = [
+    [/SUPERMERCADO|ALIMENTACION/, 'c-super'], [/LUZ|ELECTRICIDAD/, 'c-luz'], [/AGUA/, 'c-agua'], [/\bGAS\b/, 'c-gas'],
+    [/TELEFONO|INTERNET|MOVIL|TELECOMUNIC/, 'c-internet'], [/ALQUILER|HIPOTECA/, 'c-alquiler'], [/COMUNIDAD/, 'c-comunidad'], [/SEGURO/, 'c-seguros'],
+    [/RESTAURANTE|COMIDA FUERA/, 'c-restaurantes'], [/CAFETERIA/, 'c-cafe'], [/BAR/, 'c-bares'], [/COMBUSTIBLE|GASOLINA|CARBURANTE/, 'c-coche'], [/PARKING|PEAJE/, 'c-parking'],
+    [/VEHICULO|MOTOR/, 'c-coche'], [/TRANSPORTE|TAXI/, 'c-transporte'], [/VIAJE|VUELO/, 'c-vuelos'], [/HOTEL|ALOJAMIENTO/, 'c-alojamiento'],
+    [/SALUD|FARMACIA|MEDIC|OPTICA|DENTIST/, 'c-salud'], [/ROPA|CALZADO|MODA/, 'c-ropa'], [/DEPORTE|GIMNASIO/, 'c-deporte'], [/CINE|ESPECTACULO|OCIO/, 'c-cine'],
+    [/SUSCRIP|TV|STREAMING|MUSICA/, 'c-suscripciones'], [/MASCOTA/, 'c-monchi'], [/MUEBLE|DECORACION/, 'c-muebles'], [/REPARACION|MANTENIMIENTO|BRICOLAJE/, 'c-reparaciones'],
+    [/HOGAR|LIMPIEZA|DROGUERIA/, 'c-limpieza'], [/BELLEZA|PELUQUERIA|CUIDADO/, 'c-cuidado'], [/REGALO/, 'c-regalos']
+  ];
+  // Si la categoría no existe con ese id (p. ej. una creada a mano), se busca por el nombre.
+  const NAME_HINT = { 'c-cafe': /CAFE/, 'c-super': /SUPER/, 'c-coche': /COCHE|GASOLINA/, 'c-monchi': /MONCHI|GATA|MASCOTA/ };
+  const catOk = id => { if (!id) return null; if (S.get(id)) return id; const re = NAME_HINT[id]; const c = re && App.categories().find(x => re.test(norm(x.name))); return c ? c.id : null; };
+  // Saldo final del extracto: el del movimiento más reciente (ING lista del más nuevo al más antiguo).
+  function lastBalance(rows) {
+    const withB = rows.filter(r => r.balance != null); if (!withB.length) return null;
+    const maxD = withB.reduce((a, r) => r.date > a ? r.date : a, ''), cand = withB.filter(r => r.date === maxD);
+    const desc = rows[0].date >= rows[rows.length - 1].date;
+    return desc ? cand[0] : cand[cand.length - 1];
+  }
+  // rules: [{ k: «comercio limpio», cat, type: 'in'|'out', person }]
+  function classify(r, acc, rules) {
+    const d = norm(r.desc + ' ' + (r.comment || '')), key = merchantKey(r.desc), type = r.amount > 0 ? 'in' : 'out';
+    const rule = (rules || []).find(x => x.k && (x.k === key || d.includes(x.k)) && (x.type || type) === type);
+    if (rule) return { type, category: type === 'out' ? catOk(rule.cat) : null, person: rule.person || null, how: 'regla' };
+    if (type === 'in') {
+      if (acc === 'common') { const p = App.people().find(pp => d.includes(norm(pp.name))); if (p) return { type, person: p.id, how: 'persona' }; }
+      return { type, person: null, how: '' };
+    }
+    for (const [re, cat] of KW) if (re.test(d) && catOk(cat)) return { type, category: cat, how: 'comercio' };
+    const ic = norm(r.ingCat);
+    if (ic) for (const [re, cat] of INGMAP) if (re.test(ic) && catOk(cat)) return { type, category: cat, how: 'ING' };
+    return { type, category: null, how: '' };
+  }
+
+  // acc: 'common' | 'personal'
+  function openImport(acc) {
+    if (acc === 'personal' && !V.key) { App.toast('Abre primero tu parte personal'); return; }
+    const sh = App.sheet(`<h3>⬆️ Importar movimientos · ${acc === 'common' ? '🏦 Común' : '🔒 Personal'}</h3>
+      <div class="muted">En la web o app de ING: la cuenta → Movimientos → exportar (CSV o Excel guardado como CSV). Lo ya importado no se repite.</div>
+      <input type="file" id="file" accept=".csv,text/csv,text/plain" style="display:none">
+      <button class="primary block" id="pick" style="margin-top:10px">📄 Elegir el archivo CSV</button>
+      <div id="imp"></div>`);
+    const $ = x => sh.querySelector(x);
+    $('#pick').onclick = () => $('#file').click();
+    $('#file').onchange = async ev => {
+      const f = ev.target.files[0]; if (!f) return;
+      let text = await f.text();
+      if (text.includes('�')) { try { text = new TextDecoder('windows-1252').decode(await f.arrayBuffer()); } catch (e) { /* sigue con UTF-8 */ } }
+      let rows;
+      try { rows = parseBankCsv(text); } catch (e) { App.toast(e.message); return; }
+      if (!rows.length) { App.toast('No hay movimientos en el archivo'); return; }
+      review(sh, acc, rows);
+    };
+  }
+  function review(sh, acc, rows) {
+    const $ = x => sh.querySelector(x);
+    const c = cfg(), rules = acc === 'common' ? (c.rules || []) : ((pCfg().rules) || []);
+    const existing = acc === 'common' ? id => S.has(id) : id => !!V.cache[id] || S.has(id);
+    const dates = rows.map(r => r.date).sort();
+    // Por defecto, desde que empezasteis a usar la app (primer gasto de Split), si el extracto es más antiguo.
+    const appStart = App.expenses().reduce((m, e) => !m || e.date < m ? e.date : m, null);
+    const def = appStart ? appStart.slice(0, 8) + '01' : dates[0];
+    let from = c.importFrom || (def > dates[0] ? def : dates[0]), to = dates[dates.length - 1];
+    if (from > to) from = dates[0];
+    const items = rows.map(r => {
+      const id = rowId(acc, r), cl = classify(r, acc, rules);
+      return Object.assign({ id, on: true, dup: existing(id), cl0: Object.assign({}, cl) }, r, cl);
+    });
+    // Posibles duplicados con Split (gasto de la común ya apuntado en Split): mismo importe ±3 días.
+    if (acc === 'common') items.forEach(it => {
+      if (it.type !== 'out' || it.dup) return;
+      const e = App.expenses().find(x => Math.abs(expEur(x) - Math.abs(it.amount)) < 0.01 && Math.abs(Date.parse(x.date) - Date.parse(it.date)) <= 3 * 86400000);
+      if (e) { it.splitDup = e.id; it.splitAct = 'ask'; }
+    });
+    let filter = 'todo';
+    const opts = cats => `<option value="">❓ Sin categoría</option>` + cats.map(k => `<option value="${k.id}">${esc(k.emoji)} ${esc(k.name)}</option>`).join('');
+    const catOpts = opts(App.categories());
+    const draw = () => {
+      const vis = items.filter(it => !it.dup && it.date >= from && it.date <= to);
+      const old = items.filter(it => it.dup).length;
+      const todo = vis.filter(it => it.type === 'out' && !it.category || it.splitAct === 'ask');
+      const shown = filter === 'todo' ? vis : filter === 'dudas' ? todo : vis.filter(it => it.type === filter);
+      const sel = vis.filter(it => it.on && it.splitAct !== 'skip');
+      const sum = r2(sel.reduce((a, it) => a + it.amount, 0));
+      $('#imp').innerHTML = `<div class="row" style="gap:8px;margin-top:10px"><div class="grow"><label>Desde</label><input type="date" id="from" value="${from}"></div><div class="grow"><label>Hasta</label><input type="date" id="to" value="${to}"></div></div>
+        <div class="muted" style="margin:8px 0">${vis.length} movimientos nuevos${old ? ` · ${old} ya importados (se saltan)` : ''} · ${sel.length} marcados (${sum >= 0 ? '+' : ''}${euros(sum)})</div>
+        <div class="chips">${[['todo', 'Todos'], ['dudas', `❓ Por revisar (${todo.length})`], ['out', 'Gastos'], ['in', 'Entradas']].map(([k, t]) => `<button data-flt="${k}" class="${filter === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+        ${acc === 'common' && lastBalance(rows) ? `<label class="row check-line"><input type="checkbox" id="useBal" checked> Poner como saldo de la cuenta común el del extracto (${euros(lastBalance(rows).balance)} a ${esc(App.fmtDate(lastBalance(rows).date))})</label>` : ''}
+        <div class="list tight">${shown.map(it => {
+          const i = items.indexOf(it);
+          return `<div class="improw${it.on ? '' : ' off'}"><div class="row"><input type="checkbox" data-ion="${i}" ${it.on ? 'checked' : ''}>
+            <div class="grow" style="min-width:0"><div class="ellipsis"><b>${esc(it.desc || '(sin concepto)')}</b></div><div class="muted ellipsis" style="font-size:12px">${esc(App.fmtDate(it.date))}${it.ingCat ? ' · ING: ' + esc(it.ingCat) : ''}${it.how ? ' · por ' + it.how : ''}</div></div>
+            <b class="${it.amount > 0 ? 'pos' : ''}">${it.amount > 0 ? '+' : ''}${euros(it.amount)}</b></div>
+            ${it.type === 'out' ? `<select data-icat="${i}" class="${it.category ? '' : 'need'}">${catOpts}</select>`
+              : acc === 'common' ? `<div class="seg" style="margin-top:6px">${App.people().map(p => `<button data-iper="${i}|${p.id}" class="${it.person === p.id ? 'on' : ''}">💰 ${esc(p.name)}</button>`).join('')}<button data-iper="${i}|" class="${!it.person ? 'on' : ''}">Otro ingreso</button></div>`
+              : `<input data-idesc="${i}" value="${esc(it.note || '')}" placeholder="Nota (opcional, p. ej. Nómina)" style="margin-top:6px">`}
+            ${it.splitDup ? `<div class="note" style="margin:6px 0 0">⚠️ Parece ya apuntado en Split: «${esc((S.get(it.splitDup) || {}).description || '')}» ${esc(App.fmtDate((S.get(it.splitDup) || {}).date || it.date))}
+              <div class="seg" style="margin-top:6px"><button data-isd="${i}|move" class="${it.splitAct === 'move' ? 'on' : ''}">Pasar a la común</button><button data-isd="${i}|both" class="${it.splitAct === 'both' ? 'on' : ''}">Dejar los dos</button><button data-isd="${i}|skip" class="${it.splitAct === 'skip' ? 'on' : ''}">No importar</button></div></div>` : ''}
+          </div>`;
+        }).join('') || '<div class="muted" style="padding:10px">Nada que mostrar con este filtro.</div>'}</div>
+        <div class="actions"><button id="cancel">Cancelar</button><button class="primary" id="go">Importar ${sel.length}</button></div>`;
+      $('#imp').querySelectorAll('[data-icat]').forEach(s => { s.value = items[+s.dataset.icat].category || ''; s.onchange = () => { const it = items[+s.dataset.icat]; it.category = s.value || null; it.how = 'tú'; s.classList.toggle('need', !s.value); }; });
+      $('#imp').querySelectorAll('[data-ion]').forEach(x => x.onchange = () => { items[+x.dataset.ion].on = x.checked; draw(); });
+      $('#imp').querySelectorAll('[data-iper]').forEach(b => b.onclick = () => { const [i, p] = b.dataset.iper.split('|'); items[+i].person = p || null; items[+i].how = 'tú'; draw(); });
+      $('#imp').querySelectorAll('[data-idesc]').forEach(x => x.oninput = () => { items[+x.dataset.idesc].note = x.value; });
+      $('#imp').querySelectorAll('[data-isd]').forEach(b => b.onclick = () => { const [i, a] = b.dataset.isd.split('|'); items[+i].splitAct = a; draw(); });
+      $('#imp').querySelectorAll('[data-flt]').forEach(b => b.onclick = () => { filter = b.dataset.flt; draw(); });
+      $('#from').onchange = () => { from = $('#from').value || dates[0]; draw(); };
+      $('#to').onchange = () => { to = $('#to').value || dates[dates.length - 1]; draw(); };
+      $('#cancel').onclick = App.closeSheet;
+      $('#go').onclick = () => save(acc, items.filter(it => !it.dup && it.on && it.splitAct !== 'skip' && it.date >= from && it.date <= to), rows, from, $('#useBal') && $('#useBal').checked, items);
+    };
+    draw();
+  }
+  async function save(acc, list, rows, from, useBal, all) {
+    if (!list.length) { App.toast('No hay nada marcado'); return; }
+    if (list.some(it => it.splitAct === 'ask')) { App.toast('Decide qué hacer con los posibles duplicados de Split (⚠️)'); return; }
+    // Reglas aprendidas: lo que has corregido tú (comercio → categoría o persona).
+    const learned = [];
+    all.filter(it => it.how === 'tú').forEach(it => {
+      const k = merchantKey(it.desc); if (!k || k.length < 3) return;
+      if (it.type === 'out' && it.category && it.category !== it.cl0.category) learned.push({ k, cat: it.category, type: 'out' });
+      if (it.type === 'in' && acc === 'common' && it.person !== it.cl0.person) learned.push({ k, person: it.person, type: 'in' });
+    });
+    const merge = (old, add) => { const m = {}; (old || []).concat(add).forEach(r => { m[r.type + '|' + r.k] = r; }); return Object.values(m).slice(-500); };
+    if (acc === 'common') {
+      const changes = [], c = cfg();
+      list.forEach(it => {
+        const t = { id: it.id, date: it.date, amount: r2(Math.abs(it.amount)), type: it.type, description: it.desc, source: 'ing', createdAt: Date.now() };
+        if (it.type === 'out') t.category = it.category || (S.get('c-otros') ? 'c-otros' : null); else if (it.person) t.person = it.person;
+        changes.push({ kind: 'txn', data: t });
+        // Aportación real de alguien: sustituye a la fija de ese mes (para no contarla dos veces).
+        if (it.type === 'in' && it.person) {
+          const cid = `ctb-${it.person}-${App.monthOf(it.date)}`, cur = S.get(cid);
+          changes.push({ kind: 'txn', data: cur || { id: cid, date: it.date, amount: 0, type: 'in', person: it.person, contrib: true }, deleted: true });
+        }
+        if (it.splitAct === 'move' && S.get(it.splitDup)) changes.push({ kind: 'expense', data: S.get(it.splitDup), deleted: true });
+      });
+      const patch = { rules: merge(c.rules, learned), importFrom: c.importFrom || from };
+      if (useBal) {
+        const last = lastBalance(rows);
+        if (last) { patch.startDate = App.addDays(last.date, 1); patch.startBalance = r2(last.balance); }
+      }
+      changes.push({ kind: 'moneycfg', data: Object.assign({ id: CFG_ID }, c, patch) });
+      S.putMany(changes);
+    } else {
+      App.toast('⏳ Cifrando…');
+      for (const it of list) await vaultPut(it.id, { t: 'mov', date: it.date, amount: r2(Math.abs(it.amount)), type: it.type, category: it.type === 'out' ? (it.category || 'c-otros') : null, desc: it.note || it.desc, src: 'ing' });
+      const pc = pCfg();
+      await vaultPut(`vc-${V.pid}`, Object.assign({}, pc, { t: 'cfg', rules: merge(pc.rules, learned) }));
+    }
+    App.closeSheet();
+    App.toast(`✅ ${list.length} movimiento${list.length === 1 ? '' : 's'} importado${list.length === 1 ? '' : 's'}${learned.length ? ` · ${learned.length} regla${learned.length === 1 ? '' : 's'} aprendida${learned.length === 1 ? '' : 's'}` : ''}`);
+  }
+  // Exportar con columnas como las de ING (se abre bien en Excel).
+  function exportMoves(acc) {
+    const q = v => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+    const fmt = d => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+    const list = acc === 'common' ? txns().map(t => ({ date: t.date, cat: t.type === 'in' ? 'Aportación' + (t.person ? ' ' + ((App.person(t.person) || {}).name || '') : '') : catOf(t.category).name, desc: t.description, amount: t.type === 'in' ? t.amount : -t.amount }))
+      : pMovs().map(x => ({ date: x.date, cat: x.type === 'in' ? 'Ingreso' : catOf(x.category).name, desc: x.desc, amount: x.type === 'in' ? x.amount : -x.amount }));
+    const rows = [['F. VALOR', 'CATEGORÍA', 'DESCRIPCIÓN', 'IMPORTE (€)']].concat(list.sort((a, b) => b.date.localeCompare(a.date)).map(x => [fmt(x.date), x.cat, x.desc || '', String(r2(x.amount)).replace('.', ',')]));
+    const blob = new Blob(['﻿' + rows.map(r => r.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${acc === 'common' ? 'cuenta-comun' : 'personal'}-${App.today()}.csv`; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+  // Para pruebas y para afinar reglas con los extractos reales.
+  // importText: abre la revisión con un texto CSV (para pruebas).
+  App.bankCsv = { parseBankCsv, classify, merchantKey, rowId, importText: (acc, text) => { openImport(acc); const sh = document.querySelector('.sheet:last-of-type') || document.querySelector('.sheet'); review(sh, acc, parseBankCsv(text)); } };
 
   App.cuentas = { homeCard, bindHome, runAuto, openTxn, openBill, openBillMonth, commonBalance, spentByCat, cfg };
 })();

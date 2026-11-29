@@ -268,6 +268,8 @@
     .bbar.warn > span { background: #e0a100; } .bbar.over > span { background: var(--neg); }
     .qbrow { padding: 10px 0; border-bottom: 1px solid var(--line); } .qbrow.off > :not(:first-child), .qbrow.off [data-qn] { opacity: .4; }
     .qbrow input[type=checkbox] { width: 22px; height: 22px; flex: none; }
+    .improw { padding: 10px 0; border-bottom: 1px solid var(--line); } .improw.off > :not(:first-child) { opacity: .4; } .improw.off b { opacity: .5; }
+    .improw input[type=checkbox] { width: 22px; height: 22px; flex: none; } .improw select { margin-top: 6px; } .improw select.need { border: 1.5px solid var(--neg); }
     .daynum { width: 28px; text-align: center; font-weight: 800; color: var(--muted); flex: none; }
     .ychart { display: flex; gap: 4px; align-items: flex-end; height: 140px; }
     .ycol { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; }
@@ -338,11 +340,11 @@
     .scanbtn { width: 46px; height: 48px; padding: 0; font-size: 20px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); flex: none; }
     .startcard .bar { margin-top: 10px; }
   </style>
-  <script src="look.js?v=27"></script>
+  <script src="look.js?v=28"></script>
 </head>
 <body class="noapp">
   <header>
-    <img src="cats-wide.jpg?v=27" alt="Monchi y Hierba" class="cats">
+    <img src="cats-wide.jpg?v=28" alt="Monchi y Hierba" class="cats">
     <div><h1 id="title">Split Carlis</h1><div class="sub" id="subtitle"></div></div>
     <button id="syncBtn" aria-label="Sincronizar"><span class="dot" id="syncDot"></span><span id="syncTxt"></span></button>
     <button id="setBtn" aria-label="Ajustes">⚙️</button>
@@ -351,23 +353,23 @@
   <main id="view"></main>
   <button class="fab" id="fab" aria-label="Añadir" hidden>+</button>
   <nav class="tabs" id="nav"></nav>
-  <script src="logic.js?v=27"></script>
-  <script src="shoplogic.js?v=27"></script>
-  <script src="store.js?v=27"></script>
-  <script src="defaults.js?v=27"></script>
-  <script src="catalog.js?v=27"></script>
-  <script src="core.js?v=27"></script>
-  <script src="mod-home.js?v=27"></script>
-  <script src="mod-split.js?v=27"></script>
-  <script src="mod-menu.js?v=27"></script>
-  <script src="mod-shop.js?v=27"></script>
-  <script src="mod-pantry.js?v=27"></script>
-  <script src="mod-chores.js?v=27"></script>
-  <script src="mod-auto.js?v=27"></script>
-  <script src="mod-extras.js?v=27"></script>
-  <script src="mod-money.js?v=27"></script>
-  <script src="mod-edit.js?v=27"></script>
-  <script src="mod-settings.js?v=27"></script>
-  <script src="app.js?v=27"></script>
+  <script src="logic.js?v=28"></script>
+  <script src="shoplogic.js?v=28"></script>
+  <script src="store.js?v=28"></script>
+  <script src="defaults.js?v=28"></script>
+  <script src="catalog.js?v=28"></script>
+  <script src="core.js?v=28"></script>
+  <script src="mod-home.js?v=28"></script>
+  <script src="mod-split.js?v=28"></script>
+  <script src="mod-menu.js?v=28"></script>
+  <script src="mod-shop.js?v=28"></script>
+  <script src="mod-pantry.js?v=28"></script>
+  <script src="mod-chores.js?v=28"></script>
+  <script src="mod-auto.js?v=28"></script>
+  <script src="mod-extras.js?v=28"></script>
+  <script src="mod-money.js?v=28"></script>
+  <script src="mod-edit.js?v=28"></script>
+  <script src="mod-settings.js?v=28"></script>
+  <script src="app.js?v=28"></script>
 </body>
 </html>
