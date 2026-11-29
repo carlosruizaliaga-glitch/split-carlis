@@ -32,7 +32,7 @@
     const out = [];
     // toCommon: gasto de Split que en realidad fue meter dinero en la común (ya cuenta allí, no se suma dos veces).
     App.expenses().filter(e => App.monthOf(e.date) === m && !skip.has(e.group) && !e.toCommon).forEach(e => out.push({ src: 'split', id: e.id, date: e.date, amount: expEur(e), category: e.category, desc: e.description, who: e.paidBy, ref: e }));
-    txns().filter(t => t.type === 'out' && App.monthOf(t.date) === m).forEach(t => out.push({ src: 'common', id: t.id, date: t.date, amount: t.amount, category: t.category, desc: t.description, who: COMMON, ref: t }));
+    txns().filter(t => t.type === 'out' && !t.transfer && App.monthOf(t.date) === m).forEach(t => out.push({ src: 'common', id: t.id, date: t.date, amount: t.amount, category: t.category, desc: t.description, who: COMMON, ref: t }));
     return out.sort((a, b) => b.date.localeCompare(a.date));
   }
   function spentByCat(m) {
@@ -782,7 +782,7 @@
   // Movimientos normalizados de cada ámbito.
   function scopeMovs(scope) {
     if (scope === 'personal') return pMovs().map(x => ({ id: x.id, date: x.date, amount: x.amount, type: x.type, category: x.category, desc: x.desc || '', who: S.me(), src: 'personal', raw: x }));
-    const com = txns().map(t => ({ id: t.id, date: t.date, amount: t.amount, type: t.type, category: t.category, desc: t.description || '', who: t.type === 'in' ? t.person || '' : '', src: 'common', raw: t }));
+    const com = txns().map(t => ({ id: t.id, date: t.date, amount: t.amount, type: t.transfer ? 'move' : t.type, dir: t.type, category: t.category, desc: t.description || '', who: t.type === 'in' ? t.person || '' : '', src: 'common', raw: t }));
     if (scope === 'common') return com;
     const skip = new Set(cfg().skipGroups || []);
     return com.concat(App.expenses().filter(e => !skip.has(e.group) && !e.toCommon).map(e => ({ id: e.id, date: e.date, amount: expEur(e), type: 'out', category: e.category, desc: e.description || '', who: e.paidBy, src: 'split', raw: e })));
@@ -805,13 +805,13 @@
     const o = opts || {}, q = norm(F.q), min = App.num(F.min), max = App.num(F.max);
     return list.filter(x => x.date >= R.from && x.date <= R.to
       && (o.noCat || !F.cat || x.category === F.cat)
-      && (!F.dir || (F.dir === 'out' ? x.type === 'out' : x.type === 'in'))
+      && (!F.dir || (F.dir === 'out' ? x.type === 'out' : F.dir === 'in' ? x.type === 'in' : x.type === 'move'))
       && (!F.who || x.who === F.who) && (!F.src || x.src === F.src)
       && (!(min > 0) || Math.abs(x.amount) >= min) && (!(max > 0) || Math.abs(x.amount) <= max)
       && (!F.k || merchantKey(x.desc) === F.k) && (F.wd === '' || wdOf(x.date) === +F.wd)
       && (!q || norm(x.desc + ' ' + catOf(x.category).name).includes(q)));
   }
-  const fActive = F => [F.cat && ['cat', `${catOf(F.cat).emoji} ${catOf(F.cat).name}`], F.dir && ['dir', F.dir === 'out' ? 'Solo gastos' : 'Solo entradas'],
+  const fActive = F => [F.cat && ['cat', `${catOf(F.cat).emoji} ${catOf(F.cat).name}`], F.dir && ['dir', F.dir === 'out' ? 'Solo gastos' : F.dir === 'in' ? 'Solo entradas' : '🔁 Movimientos entre cuentas'],
     F.who && ['who', (App.person(F.who) || {}).name || '¿?'], F.src && ['src', F.src === 'common' ? '🏦 Común' : '💶 Split'],
     F.min && ['min', `≥ ${F.min} €`], F.max && ['max', `≤ ${F.max} €`], F.q && ['q', `«${F.q}»`], F.k && ['k', `🏪 ${title(F.k)}`], F.wd !== '' && ['wd', `Los ${WD[+F.wd]}`]].filter(Boolean);
   function filterBar(scope) {
@@ -838,7 +838,7 @@
     const seg = (key, opts) => `<div class="seg">${opts.map(([v, t]) => `<button data-fs="${key}|${v}" class="${(F[key] || '') === v ? 'on' : ''}">${t}</button>`).join('')}</div>`;
     const sh = App.sheet(`<h3>⚙️ Filtros</h3>
       <label>Categoría</label><select id="fcat"><option value="">Todas</option>${used.map(k => `<option value="${k}" ${F.cat === k ? 'selected' : ''}>${esc(catOf(k).emoji)} ${esc(catOf(k).name)}</option>`).join('')}</select>
-      <label>Tipo</label>${seg('dir', [['', 'Todo'], ['out', 'Gastos'], ['in', 'Entradas']])}
+      <label>Tipo</label>${seg('dir', [['', 'Todo'], ['out', 'Gastos'], ['in', 'Entradas'], ['move', '🔁 Entre cuentas']])}
       ${scope !== 'personal' ? `<label>${scope === 'home' ? 'Quién pagó / aportó' : 'Quién aportó'}</label>${seg('who', [['', 'Todos']].concat(ps.map(p => [p.id, esc(p.name)])))}` : ''}
       ${scope === 'home' ? `<label>Origen</label>${seg('src', [['', 'Todo'], ['common', '🏦 Común'], ['split', '💶 Split']])}` : ''}
       <label>Importe (€)</label><div class="row" style="gap:8px"><input id="fmin" inputmode="decimal" placeholder="Mínimo" value="${esc(F.min)}"><input id="fmax" inputmode="decimal" placeholder="Máximo" value="${esc(F.max)}"></div>
@@ -869,7 +869,8 @@
     openTxn(t);
   }
   function movRow(x) {
-    const isIn = x.type === 'in', home = x.type === 'home', cat = isIn ? { emoji: '💰', name: x.src === 'personal' ? 'Ingreso' : 'Entrada' } : home ? { emoji: '🏠', name: 'De la casa' } : catOf(x.category);
+    const mv = x.type === 'move', isIn = x.type === 'in' || (mv && x.dir === 'in'), home = x.type === 'home' || mv;
+    const cat = mv ? { emoji: '🔁', name: 'Movimiento entre cuentas' } : isIn ? { emoji: '💰', name: x.src === 'personal' ? 'Ingreso' : 'Entrada' } : x.type === 'home' ? { emoji: '🏠', name: 'De la casa' } : catOf(x.category);
     const who = x.who && x.src !== 'personal' ? (App.person(x.who) || {}).name : '';
     const meta = [App.fmtDate(x.date), cat.name, x.src === 'split' ? `💶 pagó ${who}` : x.src === 'common' ? (isIn && who ? `🏦 ${who}` : '🏦 común') : '', home ? 'no cuenta' : ''].filter(Boolean).join(' · ');
     return `<div class="item tap" data-mov="${x.src}|${x.id}"${home ? ' style="opacity:.6"' : ''}><div class="emoji">${esc(cat.emoji)}</div><div class="grow"><div class="ellipsis">${esc(x.desc || cat.name)}</div><div class="muted ellipsis">${esc(meta)}</div></div>
@@ -923,7 +924,7 @@
     for (let d = from, k = 0; d <= App.today() && k < 400; d = App.addDays(d, 1), k++) { if (byDay[d] != null) last = byDay[d]; if (last != null) pts.push({ x: d, y: last }); }
     return pts;
   }
-  const commonMovs = () => txns().map(t => ({ id: t.id, date: t.date, amount: t.amount, type: t.type, category: t.category, desc: t.description || '', person: t.person, ref: t }));
+  const commonMovs = () => txns().map(t => ({ id: t.id, date: t.date, amount: t.amount, type: t.transfer ? 'move' : t.type, dir: t.type, category: t.category, desc: t.description || '', person: t.person, ref: t }));
 
   // ---------- Vista: Cuenta común ----------
   let cMonth = App.monthOf(App.today());
@@ -941,7 +942,7 @@
     const bal = commonBalance(), pend = commonPending(App.monthOf(App.today()));
     const isCur = m === App.monthOf(App.today());
     const list = txns().filter(t => App.monthOf(t.date) === m).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
-    const inM = r2(list.filter(t => t.type === 'in').reduce((a, t) => a + t.amount, 0)), outM = r2(list.filter(t => t.type === 'out').reduce((a, t) => a + t.amount, 0));
+    const inM = r2(list.filter(t => t.type === 'in' && !t.transfer).reduce((a, t) => a + t.amount, 0)), outM = r2(list.filter(t => t.type === 'out' && !t.transfer).reduce((a, t) => a + t.amount, 0));
     const fore = r2(bal + pend.inc - pend.out);
     let h = `<div class="card hero"><div class="muted">Saldo de la cuenta común</div><div class="big ${bal < 0 ? 'neg' : ''}">${euros(bal)}</div>
       <div class="muted">Previsto a fin de mes: <b class="${fore < 0 ? 'neg' : ''}">${euros(fore)}</b>${pend.out || pend.inc ? ` (${pend.inc ? '+' + euros(pend.inc) + ' aportaciones' : ''}${pend.inc && pend.out ? ', ' : ''}${pend.out ? '−' + euros(pend.out) + ' recibos' : ''})` : ''}</div>
@@ -951,7 +952,7 @@
     if (isCur) {
       h += `<div class="card"><div class="hhead"><span class="grow">💰 Aportaciones de ${esc(monthName(m).split(' ')[0].toLowerCase())}</span><button class="small ghost" id="cfgBtn">⚙️</button></div>
         ${ps.map(p => {
-          const fixed = (c.contrib || {})[p.id] || 0, got = r2(list.filter(t => t.type === 'in' && t.person === p.id).reduce((a, t) => a + t.amount, 0));
+          const fixed = (c.contrib || {})[p.id] || 0, got = r2(list.filter(t => t.type === 'in' && !t.transfer && t.person === p.id).reduce((a, t) => a + t.amount, 0));
           const done = S.has(`ctb-${p.id}-${m}`);
           return `<div class="row" style="padding:6px 0">${App.avatar(p, 1)}<span class="grow"><b>${esc(p.name)}</b><div class="muted">${fixed ? `Fija ${euros(fixed)} el día ${c.contribDay}${done ? ' ✓' : ' · pendiente'}` : 'Sin aportación fija'}</div></span><b>${euros(got)}</b></div>`;
         }).join('')}
@@ -1051,6 +1052,8 @@
       <div id="outBox"><label>Categoría</label><div class="chips" id="cats"></div></div>
       <div id="inBox"><label>Quién mete el dinero</label><div class="seg">${ps.map(p => `<button data-pp="${p.id}">${esc(p.name)}</button>`).join('')}<button data-pp="">Otro (devolución…)</button></div></div>
       <label>Fecha</label><input id="date" type="date" value="${esc(t.date)}">
+      <label class="row check-line"><input type="checkbox" id="mv" ${t.transfer ? 'checked' : ''}> 🔁 Movimiento entre cuentas</label>
+      <div class="muted" style="font-size:12px;margin-top:-4px">No cuenta como gasto ni como aportación (sí en el saldo). Para traspasos, reembolsos que se compensan, etc.</div>
       ${t.bill ? '<div class="note">🧾 Viene de un recibo fijo.</div>' : ''}${t.contrib ? '<div class="note">💰 Aportación mensual fija: puedes cambiar el importe de este mes.</div>' : ''}
       <div class="actions">${isNew ? '' : '<button class="danger" id="del">Eliminar</button>'}<button id="cancel">Cancelar</button><button class="primary" id="ok">Guardar</button></div>`);
     const $ = x => sh.querySelector(x);
@@ -1068,10 +1071,12 @@
     $('#ok').onclick = () => {
       const v = App.num($('#amt').value);
       if (!(v > 0)) { App.toast('Pon el importe'); return; }
-      if (t.type === 'out' && !t.category) { App.toast('Elige una categoría'); return; }
+      const mv = $('#mv').checked;
+      if (t.type === 'out' && !t.category && !mv) { App.toast('Elige una categoría'); return; }
       Object.assign(t, { amount: r2(v), description: $('#desc').value.trim(), date: $('#date').value || App.today() });
       if (t.type === 'in') delete t.category;
-      S.put('txn', t); App.closeSheet(); App.toast(t.type === 'in' ? 'Aportación guardada' : 'Gasto de la cuenta común guardado');
+      if (mv) t.transfer = true; else delete t.transfer;
+      S.put('txn', t); App.closeSheet(); App.toast(mv ? '🔁 Guardado como movimiento entre cuentas' : t.type === 'in' ? 'Aportación guardada' : 'Gasto de la cuenta común guardado');
     };
     if ($('#del')) $('#del').onclick = async () => {
       if (!await App.confirmDelete('¿Eliminar este movimiento?')) return;
@@ -1142,7 +1147,7 @@
     V.cache[id] = { iv: sealed.iv, data: obj };
     S.put('vault', Object.assign({ id, owner: V.pid }, sealed));
   }
-  const pMovs = () => Object.entries(V.cache).filter(([, v]) => v.data.t === 'mov').map(([id, v]) => Object.assign({ id }, v.data));
+  const pMovs = () => Object.entries(V.cache).filter(([, v]) => v.data.t === 'mov').map(([id, v]) => Object.assign({ id }, v.data, v.data.move ? { type: 'move', dir: v.data.type } : {}));
   const pCfg = () => (V.cache[`vc-${V.pid}`] || { data: { t: 'cfg', budget: {} } }).data;
 
   // Abrir con huella (WebAuthn). Modo «prf»: la huella da un secreto que descifra el PIN guardado en este móvil
@@ -1285,7 +1290,7 @@
     const owedOf = x => { const e = x.exp && S.get(x.exp); return e ? r2((L.expenseShares(e).total - (L.expenseShares(e).shares[me] || 0)) / 100) : 0; };
     // Lo que pones para la casa: tu parte de Split (sin lo ya contado aquí ni lo que fue meter dinero en la común) y tus aportaciones.
     const shareOf = mm => r2(App.expenses().filter(e => App.monthOf(e.date) === mm && !linkedExp.has(e.id) && !e.toCommon).reduce((a, e) => a + ((L.expenseShares(e).shares[me] || 0) / 100), 0));
-    const contribOf = mm => r2(txns().filter(t => t.type === 'in' && t.person === me && App.monthOf(t.date) === mm).reduce((a, t) => a + t.amount, 0));
+    const contribOf = mm => r2(txns().filter(t => t.type === 'in' && !t.transfer && t.person === me && App.monthOf(t.date) === mm).reduce((a, t) => a + t.amount, 0));
     const catsOf = list => { const o = {}; list.filter(x => x.type === 'out').forEach(x => { o[x.category] = r2((o[x.category] || 0) + x.amount); }); return o; };
     const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
     const hbars = (rows, max, sel, attr) => `<div class="hbars">${rows.map(r => `<div class="hbar${attr ? ' tap' : ''}${sel && sel === r.k ? ' on' : ''}"${attr ? ` ${attr}="${esc(r.k)}"` : ''}><span class="hl">${esc(r.label)}</span><span class="ht"><i style="width:${Math.max(1, r.v / (max || 1) * 100)}%"></i></span><b>${euros(r.v)}</b><em>${esc(r.note || '')}</em></div>`).join('')}</div>`;
@@ -1384,6 +1389,8 @@
     const isNew = !x, me = S.me(), others = App.people().filter(p => p.id !== me);
     let moreCats = false;
     x = x ? Object.assign({}, x) : { id: 'v' + App.uid(), t: 'mov', date: App.today(), amount: '', type: 'out', category: '', desc: '' };
+    let isMove = x.type === 'move';
+    if (isMove) { x.type = x.dir || 'out'; delete x.dir; }
     const prev = Object.assign({}, x);
     let mode = x.type === 'home' ? 'home' : x.exp ? 'split' : 'mine';
     const sh = App.sheet(`<h3>${isNew ? 'Nuevo' : 'Editar'} · 🔒 Personal</h3>
@@ -1394,6 +1401,8 @@
         <label>¿De quién es el gasto?</label><div class="seg"><button data-md="mine">👤 Solo mío</button><button data-md="split">💶 A medias</button><button data-md="home">🏠 De la casa</button></div>
         <div class="note" id="mdHint" style="margin-top:6px"></div></div>
       <label>Fecha</label><input id="date" type="date" value="${esc(x.date)}">
+      <label class="row check-line"><input type="checkbox" id="mv" ${isMove ? 'checked' : ''}> 🔁 Movimiento entre cuentas</label>
+      <div class="muted" style="font-size:12px;margin-top:-4px">No cuenta como gasto ni como ingreso. Para traspasos entre tus cuentas, etc.</div>
       <div class="actions">${isNew ? '' : '<button class="danger" id="del">Eliminar</button>'}<button id="cancel">Cancelar</button><button class="primary" id="ok">Guardar</button></div>`);
     const $ = q => sh.querySelector(q);
     const isOut = () => x.type !== 'in';
@@ -1420,7 +1429,9 @@
     $('#ok').onclick = async () => {
       const v = App.num($('#amt').value);
       if (!(v > 0) && !(prev.amount < 0 && v < 0)) { App.toast('Pon el importe'); return; }
-      if (isOut() && !x.category) { App.toast('Elige una categoría'); return; }
+      isMove = $('#mv').checked;
+      if (isOut() && !x.category && !isMove) { App.toast('Elige una categoría'); return; }
+      if (isMove) mode = 'mine';
       Object.assign(x, { amount: r2(v), desc: $('#desc').value.trim(), date: $('#date').value || App.today() });
       if (!isOut()) { x.category = null; mode = 'mine'; }
       const changes = [], desc = x.desc || catOf(x.category).name;
@@ -1439,6 +1450,7 @@
         changes.push({ kind: 'txn', data: t }); x.txn = t.id;
       } else if (mode !== 'home' && x.txn) { const cur = S.get(x.txn); if (cur) changes.push({ kind: 'txn', data: cur, deleted: true }); delete x.txn; }
       x.type = !isOut() ? 'in' : mode === 'home' ? 'home' : 'out';
+      if (isMove) x.move = true; else delete x.move;
       const id = x.id, data = Object.assign({}, x); delete data.id;
       App.closeSheet();
       if (changes.length) S.putMany(changes);
@@ -1660,10 +1672,10 @@
     const refund = acc === 'personal' && r.amount > 0 && /DEVOLUCION|ABONO COMPRA/.test(d);
     const type = r.amount > 0 && !refund ? 'in' : 'out', extra = refund ? { refund: true } : {};
     const rule = (rules || []).find(x => x.k && (x.k === key || d.includes(x.k)) && (x.type || type) === type);
-    if (rule) return Object.assign({ type, category: type === 'out' ? (rule.cat === '__home' ? '__home' : catOk(rule.cat)) : null, person: rule.person || null, how: 'regla' }, extra);
+    if (rule) return Object.assign({ type, category: type === 'out' ? (/^__(home|move)$/.test(rule.cat) ? rule.cat : catOk(rule.cat)) : null, person: rule.person || null, how: 'regla' }, extra);
     // Traspasos entre tus propias cuentas: ni ingreso ni gasto (salen desmarcados).
     if (acc === 'personal' && (/TRASPASO ENTRE CUENTAS|MOVIMIENTOS EXCLUIDOS/.test(ic) || /^TRASPASO (RECIBIDO|INTERNO|EMITIDO)/.test(d)))
-      return { type, category: null, skip: true, how: 'traspaso entre tus cuentas' };
+      return { type, category: '__move', person: '__move', how: 'traspaso entre tus cuentas' };
     if (type === 'in') {
       if (acc === 'common') {
         const p = App.people().find(pp => d.includes(norm(pp.name))); if (p) return { type, person: p.id, how: 'persona' };
@@ -1800,7 +1812,7 @@
     };
     let filter = 'todo';
     const opts = cats => `<option value="">❓ Sin categoría</option>` + cats.map(k => `<option value="${k.id}">${esc(k.emoji)} ${esc(k.name)}</option>`).join('');
-    const catOpts = opts(App.categories()) + (acc === 'personal' ? `<option value="__home">🏠 De la casa (no cuenta en lo personal)</option>` : '');
+    const catOpts = opts(App.categories()) + `<option value="__move">🔁 Movimiento entre cuentas (no cuenta)</option>` + (acc === 'personal' ? `<option value="__home">🏠 De la casa (no cuenta en lo personal)</option>` : '');
     const draw = () => {
       const vis = items.filter(it => !it.dup && it.date >= from && it.date <= to);
       const old = items.filter(it => it.dup).length;
@@ -1822,8 +1834,9 @@
             <div class="grow" style="min-width:0"><div class="ellipsis"><b>${esc(it.desc || '(sin concepto)')}</b></div><div class="muted ellipsis" style="font-size:12px">${esc(App.fmtDate(it.date))}${it.ingCat ? ' · ING: ' + esc(it.ingCat) : ''}${it.how ? ' · por ' + it.how : ''}</div></div>
             <b class="${it.amount > 0 ? 'pos' : ''}">${it.amount > 0 ? '+' : ''}${euros(it.amount)}</b></div>
             ${it.type === 'out' ? `<select data-icat="${i}" class="${it.category ? '' : 'need'}">${catOpts}</select>`
-              : acc === 'common' ? `<div class="seg" style="margin-top:6px">${App.people().map(p => `<button data-iper="${i}|${p.id}" class="${it.person === p.id ? 'on' : ''}">💰 ${esc(p.name)}</button>`).join('')}<button data-iper="${i}|" class="${!it.person ? 'on' : ''}">Otro ingreso</button></div>`
-              : `<input data-idesc="${i}" value="${esc(it.note || '')}" placeholder="Nota (opcional, p. ej. Nómina)" style="margin-top:6px">`}
+              : acc === 'common' ? `<div class="seg" style="margin-top:6px">${App.people().map(p => `<button data-iper="${i}|${p.id}" class="${it.person === p.id ? 'on' : ''}">💰 ${esc(p.name)}</button>`).join('')}<button data-iper="${i}|" class="${!it.person ? 'on' : ''}">Otro ingreso</button><button data-iper="${i}|__move" class="${it.person === '__move' ? 'on' : ''}">🔁 Entre cuentas</button></div>`
+              : `<div class="seg" style="margin-top:6px"><button data-imv="${i}|" class="${it.category !== '__move' ? 'on' : ''}">💰 Ingreso</button><button data-imv="${i}|__move" class="${it.category === '__move' ? 'on' : ''}">🔁 Entre cuentas</button></div>
+                 <input data-idesc="${i}" value="${esc(it.note || '')}" placeholder="Nota (opcional, p. ej. Nómina)" style="margin-top:6px">`}
             ${it.match && it.diff != null ? `<div class="note" style="margin:6px 0 0">⚠️ En la app ponía ${euros(it.diff)} y el banco cobró ${euros(Math.abs(it.amount))}: se corrige el apunte${S.get((S.get(it.match) || {}).bill) && !S.get(S.get(it.match).bill).variable ? ' y el recibo fijo pasa a ' + euros(Math.abs(it.amount)) : ''}.</div>` : it.match ? `<div class="muted" style="font-size:12px;margin-top:4px">🔗 Ya estaba en la app: se enlaza con el banco (fecha e importe del banco), no se duplica</div>` : ''}
             ${it.splitDup ? `<div class="note" style="margin:6px 0 0">⚠️ Parece ya apuntado en Split: «${esc((S.get(it.splitDup) || {}).description || '')}» ${esc(App.fmtDate((S.get(it.splitDup) || {}).date || it.date))}
               <div class="seg" style="margin-top:6px"><button data-isd="${i}|move" class="${it.splitAct === 'move' ? 'on' : ''}">Pasar a la común</button><button data-isd="${i}|both" class="${it.splitAct === 'both' ? 'on' : ''}">Dejar los dos</button><button data-isd="${i}|skip" class="${it.splitAct === 'skip' ? 'on' : ''}">No importar</button></div></div>` : ''}
@@ -1833,6 +1846,7 @@
       $('#imp').querySelectorAll('[data-icat]').forEach(s => { s.value = items[+s.dataset.icat].category || ''; s.onchange = () => { const it = items[+s.dataset.icat]; it.category = s.value || null; it.how = 'tú'; s.classList.toggle('need', !s.value); }; });
       $('#imp').querySelectorAll('[data-ion]').forEach(x => x.onchange = () => { items[+x.dataset.ion].on = x.checked; draw(); });
       $('#imp').querySelectorAll('[data-iper]').forEach(b => b.onclick = () => { const [i, p] = b.dataset.iper.split('|'); items[+i].person = p || null; items[+i].how = 'tú'; draw(); });
+      $('#imp').querySelectorAll('[data-imv]').forEach(b => b.onclick = () => { const [i, v] = b.dataset.imv.split('|'); items[+i].category = v || null; items[+i].how = 'tú'; draw(); });
       $('#imp').querySelectorAll('[data-idesc]').forEach(x => x.oninput = () => { items[+x.dataset.idesc].note = x.value; });
       $('#imp').querySelectorAll('[data-isd]').forEach(b => b.onclick = () => { const [i, a] = b.dataset.isd.split('|'); items[+i].splitAct = a; draw(); });
       $('#imp').querySelectorAll('[data-flt]').forEach(b => b.onclick = () => { filter = b.dataset.flt; draw(); });
@@ -1871,10 +1885,12 @@
           return;
         }
         const t = { id: it.id, date: it.date, amount: r2(Math.abs(it.amount)), type: it.type, description: it.desc, source: 'ing', createdAt: Date.now() };
-        if (it.type === 'out') t.category = it.category || (S.get('c-otros') ? 'c-otros' : null); else if (it.person) t.person = it.person;
+        const mv = it.type === 'out' ? it.category === '__move' : it.person === '__move';
+        if (mv) t.transfer = true;
+        else if (it.type === 'out') t.category = it.category || (S.get('c-otros') ? 'c-otros' : null); else if (it.person) t.person = it.person;
         changes.push({ kind: 'txn', data: t });
         // Aportación real de alguien: sustituye a la fija de ese mes (para no contarla dos veces).
-        if (it.type === 'in' && it.person) {
+        if (it.type === 'in' && it.person && it.person !== '__move') {
           const cid = `ctb-${it.person}-${App.monthOf(it.date)}`, cur = S.get(cid);
           if (!all.some(x => x.match === cid)) changes.push({ kind: 'txn', data: cur || { id: cid, date: it.date, amount: 0, type: 'in', person: it.person, contrib: true }, deleted: true });
         }
@@ -1887,8 +1903,8 @@
     } else {
       App.toast('⏳ Cifrando…');
       for (const it of list) {
-        const home = it.type === 'out' && it.category === '__home';
-        await vaultPut(it.id, { t: 'mov', date: it.date, amount: r2(Math.abs(it.amount)) * (it.refund ? -1 : 1), type: home ? 'home' : it.type, category: it.type === 'out' && !home ? (it.category || 'c-otros') : null, desc: it.note || it.desc, src: 'ing', bal: it.balance != null && isFinite(it.balance) ? it.balance : undefined, bo: it.bo });
+        const home = it.type === 'out' && it.category === '__home', mv = it.category === '__move';
+        await vaultPut(it.id, { t: 'mov', date: it.date, amount: r2(Math.abs(it.amount)) * (it.refund ? -1 : 1), type: home ? 'home' : it.type, move: mv || undefined, category: it.type === 'out' && !home && !mv ? (it.category || 'c-otros') : null, desc: it.note || it.desc, src: 'ing', bal: it.balance != null && isFinite(it.balance) ? it.balance : undefined, bo: it.bo });
       }
       const pc = pCfg();
       await vaultPut(`vc-${V.pid}`, Object.assign({}, pc, { t: 'cfg', rules: merge(pc.rules, learned) }));
@@ -1900,7 +1916,7 @@
   function exportMoves(acc) {
     const q = v => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
     const fmt = d => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
-    const list = acc === 'common' ? txns().map(t => ({ date: t.date, cat: t.type === 'in' ? 'Aportación' + (t.person ? ' ' + ((App.person(t.person) || {}).name || '') : '') : catOf(t.category).name, desc: t.description, amount: t.type === 'in' ? t.amount : -t.amount }))
+    const list = acc === 'common' ? txns().map(t => ({ date: t.date, cat: t.transfer ? 'Movimiento entre cuentas' : t.type === 'in' ? 'Aportación' + (t.person ? ' ' + ((App.person(t.person) || {}).name || '') : '') : catOf(t.category).name, desc: t.description, amount: t.type === 'in' ? t.amount : -t.amount }))
       : pMovs().map(x => ({ date: x.date, cat: x.type === 'in' ? 'Ingreso' : x.type === 'home' ? 'De la casa (cuenta común)' : catOf(x.category).name, desc: x.desc, amount: x.type === 'in' ? x.amount : -x.amount }));
     const rows = [['F. VALOR', 'CATEGORÍA', 'DESCRIPCIÓN', 'IMPORTE (€)']].concat(list.sort((a, b) => b.date.localeCompare(a.date)).map(x => [fmt(x.date), x.cat, x.desc || '', String(r2(x.amount)).replace('.', ',')]));
     const blob = new Blob(['﻿' + rows.map(r => r.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
