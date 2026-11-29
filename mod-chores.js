@@ -22,6 +22,16 @@
   const cookOccId = mealId => `ch-cook-${mealId}`;
   const choreOf = o => S.get(o.chore) || { id: o.chore, emoji: '❔', name: 'Tarea borrada', weight: o.w || 1 };
   const doer = o => o.doneBy || o.who;
+  // Tareas a dos (o más): «plus» = quién más tiene que hacerla; «doneWith» = quién más la hizo.
+  const uniq = a => a.filter((v, i) => v && a.indexOf(v) === i);
+  const team = o => uniq([o.who].concat(o.plus || []));
+  const doers = o => uniq([doer(o)].concat(o.doneWith || []));
+  const share = (o, l) => (o.w || 1) / Math.max(1, l.length); // a partes iguales
+  const fpt = x => String(Math.round(x * 10) / 10).replace('.', ',');
+  const names = ids => ids.map(id => App.person(id).name).join(' y ');
+  const avs = ids => ids.length > 1 ? `<span class="avpair">${ids.map(id => App.avatar(App.person(id), 1)).join('')}</span>` : App.avatar(App.person(ids[0]), 1);
+  // Al tocar la persona: A → B → … → todos juntos → A.
+  const nextTeam = (cur, ids) => cur.length > 1 ? [ids[0]] : (() => { const i = ids.indexOf(cur[0]); return i === ids.length - 1 && ids.length > 1 ? ids.slice() : [ids[(i + 1) % ids.length]]; })();
   const weekDates = w => Array.from({ length: 7 }, (_, i) => App.addDays(w, i));
   const isPastWeek = w => App.addDays(w, 6) < App.today();
 
@@ -77,8 +87,8 @@
     const sh = shares(), today = App.today(), since = App.addDays(today, -14), load = {}, last = {};
     people.forEach(p => { load[p] = 0; });
     occs().forEach(o => {
-      if (o.doneAt && o.date >= since && o.date < today && load[doer(o)] != null) load[doer(o)] += (o.w || 1) * 0.5; // historial: pesa la mitad
-      if (o.date === today && !o.skip && load[o.who] != null) load[o.who] += o.w || 1;
+      if (o.doneAt && o.date >= since && o.date < today) { const d = doers(o); d.forEach(p => { if (load[p] != null) load[p] += share(o, d) * 0.5; }); } // historial: pesa la mitad
+      if (o.date === today && !o.skip) { const t = team(o); t.forEach(p => { if (load[p] != null) load[p] += share(o, t); }); }
     });
     occs().filter(o => o.doneAt).sort((a, b) => a.date.localeCompare(b.date)).forEach(o => { last[o.chore] = doer(o); });
     const order = tasks.slice().sort((a, b) => (b.w - a.w) || a.chore.localeCompare(b.chore));
@@ -136,16 +146,16 @@
     }
     function draw2() {
       const people = ps.filter(p => who[p.id]), tot = {};
-      people.forEach(p => { tot[p.id] = 0; }); plan.forEach(t => { tot[t.who] = (tot[t.who] || 0) + t.w; });
+      people.forEach(p => { tot[p.id] = 0; }); plan.forEach(t => { const tm = uniq([t.who].concat(t.plus || [])); tm.forEach(id => { tot[id] = (tot[id] || 0) + t.w / tm.length; }); });
       box.innerHTML = `<h3>🤝 Reparto de ahora</h3>
-        <div class="muted">${people.length > 1 ? 'Según los puntos de los últimos 14 días y quién hizo cada una la última vez. Toca una persona para cambiarla.' : `Todo para ${esc(people[0].name)}.`}</div>
-        <div class="row" style="gap:14px;margin:10px 0;flex-wrap:wrap">${people.map(p => `<span class="row" style="gap:6px">${App.avatar(p, 1)}<b>${tot[p.id]} pts</b></span>`).join('')}</div>
+        <div class="muted">${people.length > 1 ? 'Según los puntos de los últimos 14 días y quién hizo cada una la última vez. Toca una persona para cambiarla o ponerla a los dos (👥, puntos a medias).' : `Todo para ${esc(people[0].name)}.`}</div>
+        <div class="row" style="gap:14px;margin:10px 0;flex-wrap:wrap">${people.map(p => `<span class="row" style="gap:6px">${App.avatar(p, 1)}<b>${fpt(tot[p.id])} pts</b></span>`).join('')}</div>
         <div class="list tight">${plan.map((t, i) => { const c = S.get(t.chore) || {}; return `<div class="item"><div class="emoji">${esc(c.emoji)}</div><div class="grow ellipsis">${esc(c.name)}</div>
-          <span class="ptspill">+${t.w}</span><button class="avbtn" data-pw="${i}">${App.avatar(App.person(t.who), 1)}</button></div>`; }).join('')}</div>
+          <span class="ptspill">+${t.w}</span><button class="avbtn" data-pw="${i}">${avs(uniq([t.who].concat(t.plus || [])))}</button></div>`; }).join('')}</div>
         <div class="actions"><button id="back">‹ Volver</button>${people.length > 1 ? '<button id="again">🔀 Otro reparto</button>' : ''}<button class="primary" id="go">✅ ¡A por ello!</button></div>`;
       box.querySelectorAll('[data-pw]').forEach(b => b.onclick = () => {
-        const t = plan[+b.dataset.pw], i = people.findIndex(p => p.id === t.who);
-        t.who = people[(i + 1) % people.length].id; draw2();
+        const t = plan[+b.dataset.pw], nx = nextTeam(uniq([t.who].concat(t.plus || [])), people.map(p => p.id));
+        t.who = nx[0]; t.plus = nx.slice(1); draw2();
       });
       box.querySelector('#back').onclick = () => { step = 1; draw1(); };
       // Otro reparto: mezcla de verdad. Se prueban muchos repartos al azar de estas tareas (respetando quién puede
@@ -153,12 +163,12 @@
       if (box.querySelector('#again')) box.querySelector('#again').onclick = () => {
         const ids = people.map(p => p.id);
         const gap = pl => { const tt = {}; ids.forEach(id => { tt[id] = 0; }); pl.forEach(t => { tt[t.who] += t.w; }); const v = Object.values(tt); return Math.max(...v) - Math.min(...v); };
-        const changes = pl => pl.filter((t, i) => t.who !== plan[i].who).length;
+        const changes = pl => pl.filter((t, i) => t.who !== plan[i].who || (plan[i].plus || []).length).length;
         let best = null, bestScore = Infinity;
         for (let k = 0; k < 200; k++) {
           const cand = plan.map(t => {
             const c = S.get(t.chore) || {}, ok = (c.people || []).filter(p => ids.includes(p)), pool = ok.length ? ok : ids;
-            return Object.assign({}, t, { who: pool[Math.floor(Math.random() * pool.length)] });
+            return Object.assign({}, t, { who: pool[Math.floor(Math.random() * pool.length)], plus: [] });
           });
           const ch = changes(cand);
           if (!ch) continue;
@@ -169,7 +179,7 @@
         plan = best; draw2();
       };
       box.querySelector('#go').onclick = () => {
-        S.putMany(plan.map(t => ({ kind: 'chorewk', data: { id: `ch-${t.chore}-${today}-${App.uid()}`, chore: t.chore, date: today, week: mon, w: t.w, who: t.who, started: true, createdAt: Date.now() } })));
+        S.putMany(plan.map(t => ({ kind: 'chorewk', data: { id: `ch-${t.chore}-${today}-${App.uid()}`, chore: t.chore, date: today, week: mon, w: t.w, who: t.who, plus: t.plus && t.plus.length ? t.plus : [], started: true, createdAt: Date.now() } })));
         App.closeSheet();
         App.toast(`▶️ ${plan.length} tarea${plan.length === 1 ? '' : 's'} en marcha. ¡Ánimo!`);
         if (App.nav.mod !== 'chores' && App.nav.mod !== 'home') App.go('chores', 'week');
@@ -261,22 +271,23 @@
   S.onChange(scheduleEnsure);
 
   // ---------- Hacer / deshacer (y enlaces con Menú y Compra) ----------
-  function setDone(o, done, by) {
+  function setDone(o, done, by, withIds) {
     const cur = S.get(o.id) || o;
-    const upd = Object.assign({}, cur, done ? { doneAt: Date.now(), doneBy: by || cur.who, skip: false } : { doneAt: null, doneBy: null });
+    const dw = withIds || (by && by !== cur.who ? [] : (cur.plus || []));
+    const upd = Object.assign({}, cur, done ? { doneAt: Date.now(), doneBy: by || cur.who, doneWith: dw.filter(id => id !== (by || cur.who)), skip: false } : { doneAt: null, doneBy: null, doneWith: [] });
     const changes = [{ kind: 'chorewk', data: upd }];
     // Cocinar ↔ comida del menú: hecha en un sitio, hecha en el otro (y descuenta la despensa).
     if (cur.meal) { const m = S.get(cur.meal); if (m && !!m.doneAt !== done) changes.push({ kind: 'meal', data: Object.assign({}, m, { doneAt: done ? Date.now() : null, skip: false }) }); }
     S.putMany(changes);
     if (done) {
-      const c = choreOf(cur), p = App.person(upd.doneBy);
-      App.toast(`✅ ${c.name}: +${cur.w || 1} pts para ${p.name}`, { undo: () => setDone(upd, false) });
+      const c = choreOf(cur), d = doers(upd);
+      App.toast(d.length > 1 ? `✅ ${c.name}: +${fpt(share(upd, d))} pts para cada uno (${names(d)})` : `✅ ${c.name}: +${cur.w || 1} pts para ${App.person(d[0]).name}`, { undo: () => setDone(upd, false) });
     }
   }
   // Desde el menú: «Ya la hicimos» / deshacer.
   function mealDone(meal, done) {
     const o = S.get(cookOccId(meal.id));
-    if (o && !!o.doneAt !== done) S.put('chorewk', Object.assign({}, o, done ? { doneAt: Date.now(), doneBy: o.who } : { doneAt: null, doneBy: null }));
+    if (o && !!o.doneAt !== done) S.put('chorewk', Object.assign({}, o, done ? { doneAt: Date.now(), doneBy: o.who, doneWith: o.plus || [] } : { doneAt: null, doneBy: null, doneWith: [] }));
   }
   // Desde Compra: al terminar una compra, la de esta semana queda hecha por quien pagó.
   function shopDone(by, date) {
@@ -309,19 +320,21 @@
   }
 
   function occRow(o, opts) {
-    const c = choreOf(o), p = App.person(o.who), today = App.today();
+    const c = choreOf(o), today = App.today(), tm = team(o), dn = o.doneAt ? doers(o) : null;
     let sub = '';
     if (o.meal) { const m = S.get(o.meal), r = m && S.get(m.recipe); sub = m ? `${App.mealDef(m.meal).emoji} ${esc(App.mealDef(m.meal).name)}${r ? ': ' + esc(r.name) : ''}` : ''; }
     else if (c.link === 'shop') { const n = App.shopItems().filter(i => !i.checked).length; sub = `🛒 ${n} producto${n === 1 ? '' : 's'} en la lista`; }
     if (opts && opts.showDay) sub = `${DAY_NAMES[(new Date(o.date + 'T12:00:00').getDay() + 6) % 7]}${sub ? ' · ' + sub : ''}`;
-    if (o.doneAt && o.doneBy && o.doneBy !== o.who) sub += `${sub ? ' · ' : ''}la hizo ${esc(App.person(o.doneBy).name)}`;
+    if (dn && dn.length > 1) sub += `${sub ? ' · ' : ''}👥 juntos, ${fpt(share(o, dn))} pts c/u`;
+    else if (dn && dn[0] !== o.who) sub += `${sub ? ' · ' : ''}la hizo ${esc(App.person(dn[0]).name)}`;
+    else if (!dn && tm.length > 1) sub += `${sub ? ' · ' : ''}👥 ${esc(names(tm))}`;
     if (!o.doneAt && o.date === today && App.extras) { const hnt = App.extras.choreHint(c); if (hnt) sub += `${sub ? ' · ' : ''}${hnt}`; }
     const late = !o.doneAt && !o.skip && o.date < today && !o.meal;
     return `<div class="chrow${o.doneAt ? ' done' : ''}${o.skip ? ' skip' : ''}${late ? ' late' : ''}" data-row="${o.id}">
       <button class="chk${o.doneAt ? ' on' : ''}" data-cd="${o.id}" aria-label="Hecha">${o.doneAt ? '✓' : ''}</button>
       <div class="grow tap" data-co="${o.id}"><div class="ellipsis nm">${esc(c.emoji)} ${esc(c.name)}</div>${sub || late ? `<div class="muted ellipsis">${late ? 'sin hacer' + (sub ? ' · ' : '') : ''}${sub}</div>` : ''}</div>
       <span class="ptspill">+${o.w || 1}</span>
-      <button class="avbtn" data-cw="${o.id}" aria-label="Cambiar persona">${App.avatar(p, 1)}</button></div>`;
+      <button class="avbtn" data-cw="${o.id}" aria-label="Cambiar persona">${avs(dn || tm)}</button></div>`;
   }
   function bindRows(root) {
     root.querySelectorAll('.chrow[data-row]').forEach(row => {
@@ -343,9 +356,16 @@
     root.querySelectorAll('[data-cw]').forEach(b => b.onclick = () => {
       // Toque rápido en la persona: pasa a la siguiente.
       const o = S.get(b.dataset.cw); if (!o) return;
-      const ps = App.people(), i = ps.findIndex(p => p.id === o.who), next = ps[(i + 1) % ps.length];
-      S.put('chorewk', Object.assign({}, o, { who: next.id }));
-      App.toast(`${choreOf(o).name}: ahora le toca a ${next.name}`);
+      const ids = App.people().map(p => p.id);
+      if (o.doneAt) {
+        const nx = nextTeam(doers(o), ids);
+        S.put('chorewk', Object.assign({}, o, { doneBy: nx[0], doneWith: nx.slice(1) }));
+        App.toast(`${choreOf(o).name}: la ${nx.length > 1 ? 'hicieron' : 'hizo'} ${names(nx)}`);
+      } else {
+        const nx = nextTeam(team(o), ids);
+        S.put('chorewk', Object.assign({}, o, { who: nx[0], plus: nx.slice(1) }));
+        App.toast(`${choreOf(o).name}: ahora le toca a ${names(nx)}`);
+      }
     });
   }
 
@@ -363,8 +383,8 @@
     const out = {};
     App.people().forEach(p => { out[p.id] = { assigned: 0, done: 0, n: 0, nd: 0 }; });
     occs().filter(o => o.week === monday && !o.skip).forEach(o => {
-      if (out[o.who]) { out[o.who].assigned += o.w || 1; out[o.who].n++; }
-      if (o.doneAt && out[doer(o)]) { out[doer(o)].done += o.w || 1; out[doer(o)].nd++; }
+      const t = team(o); t.forEach(p => { if (out[p]) { out[p].assigned += share(o, t); out[p].n++; } });
+      if (o.doneAt) { const d = doers(o); d.forEach(p => { if (out[p]) { out[p].done += share(o, d); out[p].nd++; } }); }
     });
     return out;
   }
@@ -373,7 +393,7 @@
     const view = App.view, dates = weekDates(week), today = App.today();
     const isThis = week === App.mondayOf(today);
     const ps = App.people(), sc = weekScore(week);
-    const list = occs().filter(o => o.week === week && (!filterWho || o.who === filterWho || doer(o) === filterWho));
+    const list = occs().filter(o => o.week === week && (!filterWho || team(o).includes(filterWho) || (o.doneAt && doers(o).includes(filterWho))));
     const leader = ps.slice().sort((a, b) => sc[b.id].done - sc[a.id].done)[0];
     const tie = ps.length > 1 && sc[ps[0].id] && ps.every(p => sc[p.id].done === sc[leader.id].done);
     let todayCard = '';
@@ -391,7 +411,7 @@
         const s = sc[p.id];
         return `<div class="scorerow tap" data-fw="${p.id}">${App.avatar(p)}<div class="grow"><div class="row"><b class="grow">${esc(p.name)}</b><span class="muted">${s.nd}/${s.n} tareas</span></div>
           <div class="bar"><span style="width:${s.assigned ? Math.min(100, s.done / s.assigned * 100) : 0}%;background:${esc(p.color)}"></span></div>
-          <div class="muted">${s.done} de ${s.assigned} puntos</div></div></div>`;
+          <div class="muted">${fpt(s.done)} de ${fpt(s.assigned)} puntos</div></div></div>`;
       }).join('')}
         ${list.length || occs().some(o => o.week === week) ? `<div class="muted center" style="margin-top:6px">${!sc[leader.id].done ? '🏁 Aún nadie ha sumado puntos' : tie ? '🤝 Vais empatados' : `🏆 ${week < App.mondayOf(today) ? 'Ganó' : 'Va ganando'} <b>${esc(leader.name)}</b>`}</div>` : ''}
         <div class="chips" style="margin-top:10px"><button data-fw="" class="${!filterWho ? 'on' : ''}">Todos</button>${ps.map(p => `<button data-fw="${p.id}" class="${filterWho === p.id ? 'on' : ''}">${esc(p.name)}</button>`).join('')}</div>
@@ -425,21 +445,33 @@
         <div class="muted">${esc(freqText(c))} · ${o.w || 1} punto${(o.w || 1) === 1 ? '' : 's'}</div></div></div>
       ${r ? `<div class="alert ok tap" id="goRecipe" style="margin-top:12px"><div class="emoji">${esc(r.emoji)}</div><div class="grow"><b>${esc(r.name)}</b><div class="muted">${esc(App.mealDef(m.meal).name)} · ${m.servings || 2} personas</div></div><span class="muted">Ver receta ›</span></div>` : ''}
       ${c.link === 'shop' ? `<div class="alert ok tap" id="goShop" style="margin-top:12px"><div class="emoji">🛒</div><div class="grow"><b>Lista de la compra</b><div class="muted">Se marca sola al «Terminar compra»</div></div><span class="muted">Ir ›</span></div>` : ''}
-      <label>Le toca a</label><div class="seg">${ps.map(p => `<button data-who="${p.id}" class="${p.id === o.who ? 'on' : ''}">${esc(p.name)}</button>`).join('')}</div>
+      <label>Le toca a</label><div class="seg">${ps.map(p => `<button data-who="${p.id}" class="${team(o).length === 1 && p.id === o.who ? 'on' : ''}">${esc(p.name)}</button>`).join('')}${ps.length > 1 ? `<button data-who="*" class="${team(o).length > 1 ? 'on' : ''}">👥 ${ps.length > 2 ? 'Todos' : 'Los dos'}</button>` : ''}</div>
       <label>Día</label><select id="day" ${o.meal ? 'disabled' : ''}>${dates.map((d, i) => `<option value="${d}" ${d === o.date ? 'selected' : ''}>${DAY_NAMES[i]} ${esc(fmtShort(d))}</option>`).join('')}</select>
       ${o.meal ? '<div class="muted" style="margin-top:4px">El día lo marca el menú.</div>' : ''}
-      ${o.doneAt ? `<label>La hizo</label><div class="seg">${ps.map(p => `<button data-by="${p.id}" class="${p.id === doer(o) ? 'on' : ''}">${esc(p.name)}</button>`).join('')}</div>` : ''}
-      <div class="btnrow" style="margin-top:14px">${o.doneAt ? '<button id="undo">↩️ No está hecha</button>' : `<button class="primary" id="done">✓ Hecha</button><button id="doneOther">✓ La hizo otro/a</button>`}</div>
+      ${o.doneAt ? `<label>La hizo</label><div class="seg">${ps.map(p => `<button data-by="${p.id}" class="${doers(o).length === 1 && p.id === doer(o) ? 'on' : ''}">${esc(p.name)}</button>`).join('')}${ps.length > 1 ? `<button data-by="*" class="${doers(o).length > 1 ? 'on' : ''}">👥 Juntos</button>` : ''}</div>
+        ${doers(o).length > 1 ? `<div class="muted" style="margin-top:4px">Puntos a medias: ${fpt(share(o, doers(o)))} para cada uno.</div>` : ''}` : ''}
+      <div class="btnrow" style="margin-top:14px">${o.doneAt ? '<button id="undo">↩️ No está hecha</button>' : `<button class="primary" id="done">✓ Hecha${team(o).length > 1 ? ' (juntos)' : ''}</button><button id="doneOther">✓ La hizo otro/a</button>`}</div>
+      ${!o.doneAt && ps.length > 1 && team(o).length === 1 ? '<button class="block" id="doneBoth" style="margin-top:8px">👥 La hicimos juntos (puntos a medias)</button>' : ''}
       <div class="actions"><button id="skip">${o.skip ? '↩️ Volver a ponerla' : '⏭️ Saltar esta vez'}</button><button id="edit">✏️ Editar tarea</button><button id="cancel">Cerrar</button></div>`);
     const $ = s => sh.querySelector(s);
     const upd = patch => S.put('chorewk', Object.assign({}, S.get(o.id) || o, patch));
-    sh.querySelectorAll('[data-who]').forEach(b => b.onclick = () => { upd({ who: b.dataset.who }); sh.querySelectorAll('[data-who]').forEach(x => x.classList.toggle('on', x === b)); });
-    sh.querySelectorAll('[data-by]').forEach(b => b.onclick = () => { upd({ doneBy: b.dataset.by }); sh.querySelectorAll('[data-by]').forEach(x => x.classList.toggle('on', x === b)); });
+    const allIds = ps.map(p => p.id);
+    sh.querySelectorAll('[data-who]').forEach(b => b.onclick = () => {
+      const cur = S.get(o.id) || o;
+      upd(b.dataset.who === '*' ? { plus: allIds.filter(id => id !== cur.who) } : { who: b.dataset.who, plus: [] });
+      sh.querySelectorAll('[data-who]').forEach(x => x.classList.toggle('on', x === b));
+    });
+    sh.querySelectorAll('[data-by]').forEach(b => b.onclick = () => {
+      const cur = S.get(o.id) || o, d = doer(cur);
+      upd(b.dataset.by === '*' ? { doneWith: allIds.filter(id => id !== d) } : { doneBy: b.dataset.by, doneWith: [] });
+      sh.querySelectorAll('[data-by]').forEach(x => x.classList.toggle('on', x === b));
+    });
+    if ($('#doneBoth')) $('#doneBoth').onclick = () => { App.closeSheet(); setDone(o, true, o.who, allIds.filter(id => id !== o.who)); };
     $('#day').onchange = () => upd({ date: $('#day').value });
     if ($('#done')) $('#done').onclick = () => { App.closeSheet(); setDone(o, true); };
     if ($('#doneOther')) $('#doneOther').onclick = () => { const other = ps.find(p => p.id !== o.who) || ps[0]; App.closeSheet(); setDone(o, true, other.id); };
     if ($('#undo')) $('#undo').onclick = () => { App.closeSheet(); setDone(o, false); };
-    $('#skip').onclick = () => { App.closeSheet(); upd({ skip: !o.skip, doneAt: null, doneBy: null }); App.toast(o.skip ? 'Vuelve a estar en la semana' : 'Saltada esta vez (no cuenta)'); };
+    $('#skip').onclick = () => { App.closeSheet(); upd({ skip: !o.skip, doneAt: null, doneBy: null, doneWith: [] }); App.toast(o.skip ? 'Vuelve a estar en la semana' : 'Saltada esta vez (no cuenta)'); };
     $('#edit').onclick = () => openChore(S.get(o.chore));
     $('#cancel').onclick = App.closeSheet;
     if ($('#goRecipe')) $('#goRecipe').onclick = () => App.modules.menu.openRecipeCard(r, m.servings, [m.date, m.meal]);
@@ -568,15 +600,15 @@
   }
   function personStats(pid) { return memoize('ps' + pid, () => personStatsRaw(pid)); }
   function personStatsRaw(pid) {
-    const all = occs(), mine = all.filter(o => o.doneAt && doer(o) === pid);
-    const s = { count: mine.length, points: mine.reduce((a, o) => a + (o.w || 1), 0), cook: 0, shop: 0, cats: 0, helper: 0, early: 0, maxSame: 0, distinct: 0, streak: 0, perfect: 0, wins: 0 };
+    const all = occs(), mine = all.filter(o => o.doneAt && doers(o).includes(pid));
+    const s = { count: mine.length, points: mine.reduce((a, o) => a + share(o, doers(o)), 0), cook: 0, shop: 0, cats: 0, helper: 0, early: 0, maxSame: 0, distinct: 0, streak: 0, perfect: 0, wins: 0 };
     const per = {};
     mine.forEach(o => {
       const c = choreOf(o);
       if (c.link === 'cook') s.cook++;
       if (c.link === 'shop') s.shop++;
       if (/monchi|hierba|arenero|gat/i.test(c.name)) s.cats++;
-      if (o.doneBy && o.doneBy !== o.who) s.helper++;
+      if (!team(o).includes(pid)) s.helper++;
       if (new Date(o.doneAt).getHours() < 9) s.early++;
       per[o.chore] = (per[o.chore] || 0) + 1;
     });
@@ -589,7 +621,7 @@
     const weeks = [...new Set(all.map(o => o.week))].filter(w => isPastWeek(w));
     weeks.forEach(w => {
       const wk = all.filter(o => o.week === w && !o.skip);
-      const assigned = wk.filter(o => o.who === pid);
+      const assigned = wk.filter(o => team(o).includes(pid));
       if (assigned.length && assigned.every(o => o.doneAt)) s.perfect++;
       if (weekWinner(w) === pid) s.wins++;
     });
@@ -602,7 +634,7 @@
   }
   function monthWinner(month) {
     const pts = {};
-    occs().filter(o => o.doneAt && App.monthOf(o.date) === month).forEach(o => { pts[doer(o)] = (pts[doer(o)] || 0) + (o.w || 1); });
+    occs().filter(o => o.doneAt && App.monthOf(o.date) === month).forEach(o => { const d = doers(o); d.forEach(p => { pts[p] = (pts[p] || 0) + share(o, d); }); });
     const ps = Object.keys(pts).sort((a, b) => pts[b] - pts[a]);
     if (!ps.length || (ps.length > 1 && pts[ps[0]] === pts[ps[1]])) return null;
     return ps[0];
@@ -641,7 +673,7 @@
     const now = App.people().map(p => {
       const pts = personStats(p.id).points, earned = Math.floor(pts / n), used = claims[p.id] || 0;
       for (let k = used; k < earned; k++) out.push({ pid: p.id, key: 'p' + p.id, label: `${earned * n} puntos` });
-      return `${p.name} ${pts % n}/${n}`;
+      return `${p.name} ${fpt(pts % n)}/${n}`;
     }).join(' · ');
     return { items: out, now: now };
   }
@@ -657,14 +689,14 @@
     const view = App.view, ps = App.people(), f = periodFilter(rankPeriod), me = S.me();
     const inP = occs().filter(f), today = App.today();
     const rows = ps.map(p => {
-      const done = inP.filter(o => o.doneAt && doer(o) === p.id), due = inP.filter(o => o.who === p.id && !o.skip && o.date <= today);
-      return { p, pts: done.reduce((a, o) => a + (o.w || 1), 0), n: done.length, days: new Set(done.map(o => o.date)).size };
+      const done = inP.filter(o => o.doneAt && doers(o).includes(p.id));
+      return { p, pts: done.reduce((a, o) => a + share(o, doers(o)), 0), n: done.length, days: new Set(done.map(o => o.date)).size };
     }).sort((a, b) => b.pts - a.pts);
     const MEDAL = ['🥇', '🥈', '🥉'];
     achWho = achWho && S.get(achWho) ? achWho : me;
     let h = `<div class="seg">${[['week', 'Semana'], ['month', 'Mes'], ['all', 'Siempre']].map(([k, t]) => `<button data-rp="${k}" class="${rankPeriod === k ? 'on' : ''}">${t}</button>`).join('')}</div>
       <div class="card podium">${rows.map((r, i) => `<div class="podrow tap" data-ach="${r.p.id}"><span class="medal">${r.pts ? MEDAL[i] || '' : ''}</span>${App.avatar(r.p)}
-        <div class="grow"><b>${esc(r.p.name)}</b><div class="muted">${r.n} tarea${r.n === 1 ? '' : 's'}${r.days ? ` · ${r.days} día${r.days === 1 ? '' : 's'} activo${r.days === 1 ? '' : 's'}` : ''}</div></div><div class="bigpts">${r.pts}<small> pts</small></div></div>`).join('')}</div>`;
+        <div class="grow"><b>${esc(r.p.name)}</b><div class="muted">${r.n} tarea${r.n === 1 ? '' : 's'}${r.days ? ` · ${r.days} día${r.days === 1 ? '' : 's'} activo${r.days === 1 ? '' : 's'}` : ''}</div></div><div class="bigpts">${fpt(r.pts)}<small> pts</small></div></div>`).join('')}</div>`;
     // Premios
     h += `<h2>🎁 Premios</h2>`;
     const rws = rewards();
@@ -684,7 +716,7 @@
       }).join('')}</div>`;
     // Por tarea
     const byChore = {};
-    inP.filter(o => o.doneAt).forEach(o => { const b = byChore[o.chore] = byChore[o.chore] || {}; b[doer(o)] = (b[doer(o)] || 0) + 1; });
+    inP.filter(o => o.doneAt).forEach(o => { const b = byChore[o.chore] = byChore[o.chore] || {}; doers(o).forEach(p => { b[p] = (b[p] || 0) + 1; }); });
     const keys = Object.keys(byChore).sort((a, b) => Object.values(byChore[b]).reduce((x, y) => x + y, 0) - Object.values(byChore[a]).reduce((x, y) => x + y, 0));
     h += `<h2>📊 Por tarea</h2>` + (keys.length ? `<div class="card list">${keys.map(k => {
       const c = choreOf({ chore: k }), b = byChore[k], tot = Object.values(b).reduce((x, y) => x + y, 0);
@@ -731,11 +763,11 @@
   // Tarjeta de Inicio: lo de hoy (lo mío primero) y cómo va la semana.
   function homeCard() {
     const today = App.today(), me = S.me(), mon = App.mondayOf(today);
-    const list = occs().filter(o => o.date === today && !o.skip).sort((a, b) => ((a.who !== me) - (b.who !== me)) || (!!a.doneAt - !!b.doneAt) || (b.w - a.w));
+    const list = occs().filter(o => o.date === today && !o.skip).sort((a, b) => (!team(a).includes(me) - !team(b).includes(me)) || (!!a.doneAt - !!b.doneAt) || (b.w - a.w));
     const late = 0; // lo no hecho de otros días ya no se arrastra
     const sc = weekScore(mon), ps = App.people();
     if (!chores().length) return '';
-    const minePending = list.filter(o => o.who === me && !o.doneAt);
+    const minePending = list.filter(o => team(o).includes(me) && !o.doneAt);
     return `${lastWeekCard()}<div class="card"><div class="hhead"><span class="grow">🧹 Tareas de hoy</span><button class="small ghost" data-go="chores">Semana ›</button></div>
       ${list.map(o => occRow(o)).join('') || (() => {
         const due = App.choreDue().slice(0, 4);
@@ -745,7 +777,7 @@
       ${minePending.length > 1 ? `<button class="small block" id="allMine">✓ Hechas todas las mías de hoy (${minePending.length})</button>` : ''}
       ${list.length ? '<div class="muted center" style="margin-top:6px;font-size:12px">Consejo: desliza una tarea a la derecha para marcarla</div>' : ''}
       ${late ? `<div class="alert" data-go="chores" style="margin-top:8px"><div class="emoji">⏰</div><div class="grow"><b>Tienes ${late} tarea${late === 1 ? '' : 's'} atrasada${late === 1 ? '' : 's'}</b><div class="muted">De días anteriores de esta semana</div></div></div>` : ''}
-      <div class="row" style="margin-top:8px;gap:14px;flex-wrap:wrap">${ps.map(p => `<span class="row" style="gap:6px">${App.avatar(p, 1)}<span class="muted"><b>${sc[p.id].done}</b>/${sc[p.id].assigned} pts</span></span>`).join('')}</div></div>`;
+      <div class="row" style="margin-top:8px;gap:14px;flex-wrap:wrap">${ps.map(p => `<span class="row" style="gap:6px">${App.avatar(p, 1)}<span class="muted"><b>${fpt(sc[p.id].done)}</b>/${fpt(sc[p.id].assigned)} pts</span></span>`).join('')}</div></div>`;
   }
 
   // Resumen de una semana terminada (para Inicio y el aviso del lunes).
@@ -753,7 +785,7 @@
     const sc = weekScore(monday), ps = App.people();
     if (!ps.some(p => sc[p.id].assigned)) return null;
     const win = weekWinner(monday), rw = rewards().find(r => r.rule === 'week');
-    const pts = ps.map(p => `${p.name} ${sc[p.id].done} pts`).join(' · ');
+    const pts = ps.map(p => `${p.name} ${fpt(sc[p.id].done)} pts`).join(' · ');
     return { week: monday, winner: win, text: win ? `Ganó ${App.person(win).name} (${pts})${rw ? ` → ${rw.emoji} ${rw.name}` : ''}` : `Empate (${pts})`, reward: rw };
   }
   // Tarjeta en Inicio de lunes a miércoles con la semana pasada (se puede cerrar).
@@ -766,7 +798,7 @@
     const ps = App.people(), sc = weekScore(last);
     return `<div class="card weekcard"><div class="hhead"><span class="grow">🏆 La semana pasada</span><button class="xbtn" id="closeWeek" aria-label="Cerrar">✕</button></div>
       <div class="row" style="gap:12px">${sum.winner ? `<div class="emoji" style="font-size:34px">🥇</div><div class="grow"><b>¡Ganó ${esc(App.person(sum.winner).name)}!</b>` : '<div class="emoji" style="font-size:34px">🤝</div><div class="grow"><b>¡Empate!</b>'}
-        <div class="muted">${ps.map(p => `${esc(p.name)} ${sc[p.id].done}/${sc[p.id].assigned} pts`).join(' · ')}</div>
+        <div class="muted">${ps.map(p => `${esc(p.name)} ${fpt(sc[p.id].done)}/${fpt(sc[p.id].assigned)} pts`).join(' · ')}</div>
         ${sum.winner && sum.reward ? `<div style="margin-top:4px">${esc(sum.reward.emoji)} Premio: <b>${esc(sum.reward.name)}</b></div>` : ''}</div></div>
       <button class="small ghost block" data-go="chores/rank">Ver ranking y logros</button></div>`;
   }
@@ -776,10 +808,10 @@
     const all = root.querySelector('#allMine');
     if (all) all.onclick = () => {
       const me = S.me(), today = App.today();
-      const list = occs().filter(o => o.date === today && o.who === me && !o.doneAt && !o.skip);
-      S.putMany(list.map(o => ({ kind: 'chorewk', data: Object.assign({}, o, { doneAt: Date.now(), doneBy: me }) }))
+      const list = occs().filter(o => o.date === today && team(o).includes(me) && !o.doneAt && !o.skip);
+      S.putMany(list.map(o => ({ kind: 'chorewk', data: Object.assign({}, o, { doneAt: Date.now(), doneBy: o.who, doneWith: o.plus || [] }) }))
         .concat(list.filter(o => o.meal && S.get(o.meal)).map(o => ({ kind: 'meal', data: Object.assign({}, S.get(o.meal), { doneAt: Date.now(), skip: false }) }))));
-      App.toast(`✅ ${list.length} tareas hechas: +${list.reduce((a, o) => a + (o.w || 1), 0)} pts`, { undo: () => S.putMany(list.map(o => ({ kind: 'chorewk', data: o }))) });
+      App.toast(`✅ ${list.length} tareas hechas: +${fpt(list.reduce((a, o) => a + share(o, team(o)), 0))} pts`, { undo: () => S.putMany(list.map(o => ({ kind: 'chorewk', data: o }))) });
     };
     const sh = root.querySelector('#startHome');
     if (sh) sh.onclick = openStart;

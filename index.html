@@ -269,6 +269,8 @@
     .chrow.skip { opacity: .45; } .chrow.late .chk { border-color: var(--neg); }
     .ptspill { font-size: 12px; font-weight: 700; color: var(--accent); background: var(--accent-soft); border-radius: 99px; padding: 2px 8px; white-space: nowrap; }
     .avbtn { background: none; padding: 0; border-radius: 50%; flex: none; }
+    .avpair { display: inline-flex; }
+    .avpair > * + * { margin-left: -10px; box-shadow: 0 0 0 2px var(--card, #fff); border-radius: 50%; }
     .scorerow { display: flex; gap: 12px; align-items: center; padding: 6px 0; }
     .scorerow .bar { margin: 4px 0 2px; }
     .item.off { opacity: .5; }
@@ -315,11 +317,11 @@
     .scanbtn { width: 46px; height: 48px; padding: 0; font-size: 20px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); flex: none; }
     .startcard .bar { margin-top: 10px; }
   </style>
-  <script src="look.js?v=17"></script>
+  <script src="look.js?v=18"></script>
 </head>
 <body class="noapp">
   <header>
-    <img src="cats-wide.jpg?v=17" alt="Monchi y Hierba" class="cats">
+    <img src="cats-wide.jpg?v=18" alt="Monchi y Hierba" class="cats">
     <div><h1 id="title">Split Carlis</h1><div class="sub" id="subtitle"></div></div>
     <button id="syncBtn" aria-label="Sincronizar"><span class="dot" id="syncDot"></span><span id="syncTxt"></span></button>
     <button id="setBtn" aria-label="Ajustes">⚙️</button>
@@ -328,22 +330,22 @@
   <main id="view"></main>
   <button class="fab" id="fab" aria-label="Añadir" hidden>+</button>
   <nav class="tabs" id="nav"></nav>
-  <script src="logic.js?v=17"></script>
-  <script src="shoplogic.js?v=17"></script>
-  <script src="store.js?v=17"></script>
-  <script src="defaults.js?v=17"></script>
-  <script src="catalog.js?v=17"></script>
-  <script src="core.js?v=17"></script>
-  <script src="mod-home.js?v=17"></script>
-  <script src="mod-split.js?v=17"></script>
-  <script src="mod-menu.js?v=17"></script>
-  <script src="mod-shop.js?v=17"></script>
-  <script src="mod-pantry.js?v=17"></script>
-  <script src="mod-chores.js?v=17"></script>
-  <script src="mod-auto.js?v=17"></script>
-  <script src="mod-extras.js?v=17"></script>
-  <script src="mod-edit.js?v=17"></script>
-  <script src="mod-settings.js?v=17"></script>
-  <script src="app.js?v=17"></script>
+  <script src="logic.js?v=18"></script>
+  <script src="shoplogic.js?v=18"></script>
+  <script src="store.js?v=18"></script>
+  <script src="defaults.js?v=18"></script>
+  <script src="catalog.js?v=18"></script>
+  <script src="core.js?v=18"></script>
+  <script src="mod-home.js?v=18"></script>
+  <script src="mod-split.js?v=18"></script>
+  <script src="mod-menu.js?v=18"></script>
+  <script src="mod-shop.js?v=18"></script>
+  <script src="mod-pantry.js?v=18"></script>
+  <script src="mod-chores.js?v=18"></script>
+  <script src="mod-auto.js?v=18"></script>
+  <script src="mod-extras.js?v=18"></script>
+  <script src="mod-edit.js?v=18"></script>
+  <script src="mod-settings.js?v=18"></script>
+  <script src="app.js?v=18"></script>
 </body>
 </html>

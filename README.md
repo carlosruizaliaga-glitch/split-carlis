@@ -44,6 +44,7 @@ El plan gratuito de Supabase pausa el proyecto si pasa 1 semana sin ningún uso.
 ## Tareas del hogar (mod-chores.js)
 - **Tareas** con emoji, puntos de esfuerzo (1-10), frecuencia (diaria, días concretos, semanal, cada N semanas, mensual), quién puede hacerlas y pausa.
 - **Sin planificación**: con «▶️ Empezar tareas» se eligen las de ese momento (la frecuencia de cada tarea sugiere las que «tocan»), quién las hace (las dos personas o una) y la app las reparte según los puntos de los últimos 14 días y quién hizo cada una la última vez (retocable antes de empezar). Lo que no se termina no se arrastra ni penaliza. El calendario muestra lo hecho.
+- **Tareas a dos**: una tarea puede tocar a los dos (👥 en el reparto o en «Le toca a») o marcarse «La hicimos juntos»; los puntos se reparten a medias y cuenta como hecha para ambos.
 - **Conexión**: «Cocinar» = cada comida del menú (comida y cena por defecto); se marca con «Ya la hicimos» y se ve quién cocina en el menú e Inicio. «Hacer la compra» se marca sola al terminar la compra (la hace quien paga).
 - **Ranking** (semana, mes, siempre), 20 logros con progreso, premios editables (ganar la semana, ganar el mes o cada X puntos) con «Disfrutado».
 - Ajustes se abre con el ⚙️ de la cabecera. Datos nuevos en `sc_items`: `chore`, `chorewk`, `reward`.

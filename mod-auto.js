@@ -142,7 +142,7 @@
   async function writeSnapshot() {
     if (!window.caches || !S.me() || !remCfg().on) return;
     const me = S.me(), today = App.today(), days = {};
-    S.list('chorewk').filter(o => o.date >= today && o.date <= App.addDays(today, 7) && !o.doneAt && !o.skip && o.who === me).forEach(o => {
+    S.list('chorewk').filter(o => o.date >= today && o.date <= App.addDays(today, 7) && !o.doneAt && !o.skip && (o.who === me || (o.plus || []).includes(me))).forEach(o => {
       const c = S.get(o.chore) || { name: 'Tarea' };
       (days[o.date] = days[o.date] || []).push(c.name);
     });
