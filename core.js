@@ -212,7 +212,7 @@
     { id: 'budget', icon: '📊', name: 'Presupuesto', title: 'Presupuesto', group: 'money', subs: [['month', 'Mes'], ['charts', 'Gráficas'], ['bills', 'Recibos'], ['year', 'Año']] },
     { id: 'common', icon: '🏦', name: 'Común', title: 'Cuenta común', group: 'money', subs: [] },
     { id: 'split', icon: '💶', name: 'Split', title: 'Gastos compartidos', group: 'money', subs: [['balance', 'Saldo'], ['moves', 'Movimientos'], ['stats', 'Resumen']] },
-    { id: 'personal', icon: '🔒', name: 'Personal', title: 'Personal', group: 'money', subs: [] },
+    { id: 'personal', icon: '🔒', name: 'Personal', title: 'Personal', group: 'money', subs: [['summary', 'Resumen'], ['charts', 'Gráficas'], ['moves', 'Movimientos'], ['budget', 'Presupuesto']] },
     { id: 'menu', icon: '📅', name: 'Menú', title: 'Menú', group: 'food', subs: [] },
     { id: 'recipes', icon: '🍳', name: 'Recetas', title: 'Recetas', group: 'food', subs: [] },
     { id: 'shop', icon: '🛒', name: 'Compra', title: 'Compra', group: 'food', subs: [['list', 'Lista'], ['pantry', 'Despensa'], ['prices', 'Productos'], ['analysis', 'Análisis']] },
