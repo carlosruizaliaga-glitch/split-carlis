@@ -3,6 +3,10 @@
 Gastos, menú semanal y lista de la compra de Carlos y Amparo (y de Monchi y Hierba). App web instalable (PWA).
 
 ## Módulos
+- **Barra de abajo**: 🏠 Inicio · 💶 Dinero (Presupuesto · Común · Split · Personal) · 🍽️ Comida (Menú · Recetas · Compra) · 🧹 Tareas.
+- **📊 Presupuesto** (mod-money.js): presupuesto mensual por categoría con lo gastado en Split y en la cuenta común, recibos aún por pasar (rayado) y lo que queda por día; propuesta con la media de 3 meses y los recibos; se pueden excluir grupos de Split (p. ej. Viajes). *Recibos*: fijos (se apuntan solos) o variables (piden el importe real), desde la cuenta común o pagados por una persona (gasto de Split); sustituyen a los «Gastos fijos». *Año*: gráfico por meses, en qué se va, fijo vs variable y exportar CSV.
+- **🏦 Cuenta común**: saldo, previsto a fin de mes, aportación fija de cada uno (se apunta sola) y aportaciones sueltas; los gastos desde la común no cambian el saldo de Split. Se puede pagar desde la común en el formulario de gasto y al «Terminar compra».
+- **🔒 Personal**: ingresos, gastos y presupuesto de cada persona, cifrados en el móvil con un PIN (PBKDF2 + AES-GCM) antes de sincronizar; la otra persona y el servidor no pueden leerlos. Se bloquea a los 3 minutos en segundo plano. Sin el PIN no se recupera.
 - **🏠 Inicio** (pantalla de entrada): comidas de hoy y mañana, lo que queda de semana por planificar, lo que falta comprar para el menú de los próximos 7 días, esenciales por reponer y el saldo de gastos.
 - **💶 Gastos**: saldo entre los dos, movimientos, resumen. Grupos (Casa, Ocio, Viajes…), categorías, varias monedas, reparto a medias / % / importes.
 - **🍽️ Menú**: semana con desayuno, comida, cena y tupper. Plantillas de semana, "sugerir huecos", copiar semana anterior.

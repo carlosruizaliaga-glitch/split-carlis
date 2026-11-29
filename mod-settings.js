@@ -34,11 +34,12 @@
     const syncTxt = pend ? `${pend} cambios sin subir` : stt === 'offline' ? 'Sin conexión' : stt === 'error' ? 'Error al sincronizar' : 'Al día';
     const item = (key, ic, title, subtitle) => `<button class="mrow" data-sub="${key}"><span class="mic">${ic}</span><span class="grow"><b>${title}</b><em>${subtitle}</em></span><span class="chev">›</span></button>`;
     return `<h2>En este móvil eres</h2><div class="seg">${ps.map(p => `<button data-me="${p.id}" class="${p.id === me ? 'on' : ''}">${esc(p.name)}</button>`).join('')}</div>
-      <h2>Gastos</h2><div class="mlist">
+      <h2>Dinero</h2><div class="mlist">
         ${item('people', '👥', 'Personas', ps.map(p => esc(p.name)).join(' y '))}
         ${item('groups', '🗂️', 'Grupos y categorías', `${App.groups().length} grupos · ${App.categories().length} categorías`)}
         ${item('money', '💱', 'Monedas', `${Object.keys(App.rates()).length} monedas con su cambio a euros`)}
-        ${item('recurring', '🔁', 'Gastos fijos', `${(App.settings().recurring || []).length} gastos que se apuntan solos cada mes`)}
+        <button class="mrow" data-link="budget/bills"><span class="mic">🧾</span><span class="grow"><b>Recibos fijos</b><em>${S.list('bill').length} recibos · alquiler, luz, agua…</em></span><span class="chev">›</span></button>
+        <button class="mrow" data-link="common"><span class="mic">🏦</span><span class="grow"><b>Cuenta común</b><em>Saldo y aportaciones de cada uno</em></span><span class="chev">›</span></button>
       </div>
       <h2>Comida y compra</h2><div class="mlist">
         ${item('stores', '🛒', 'Supermercados', `${App.stores().length} súpers${habitual ? ' · habitual ' + esc(habitual.name) : ''}`)}

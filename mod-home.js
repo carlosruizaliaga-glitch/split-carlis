@@ -94,8 +94,9 @@
     const spent = App.expenses().filter(e => App.monthOf(e.date) === month).reduce((a, e) => a + L.expenseShares(e).total, 0);
     const balTxt = b > 0 ? `<b class="pos">${other && ps.length === 2 ? esc(other.name) + ' te debe' : 'Te deben'} ${App.eur(b)}</b>`
       : b < 0 ? `<b class="neg">${other && ps.length === 2 ? 'Le debes a ' + esc(other.name) : 'Debes'} ${App.eur(-b)}</b>` : '<b>Estáis en paz 🐱🐈‍⬛</b>';
-    h += `<div class="card hcard" data-go="split"><div class="hhead"><span class="grow">💶 Gastos</span><span class="go">›</span></div>
+    h += `<div class="card hcard" data-go="split"><div class="hhead"><span class="grow">💶 Split</span><span class="go">›</span></div>
       <div>${balTxt}</div><div class="muted">${esc(App.fmtMonth(month))}: ${App.eur(spent)} en gastos compartidos</div></div>`;
+    if (App.money) h += App.money.homeCard();
 
     view.innerHTML = h;
     bind(missing, due, upcoming);
@@ -103,9 +104,10 @@
 
   function bind(missing, due, upcoming) {
     const view = App.view;
-    view.querySelectorAll('[data-go]').forEach(el => el.onclick = ev => { ev.stopPropagation(); const [gm, gs] = el.dataset.go.split('/'); App.go(gm, gs || ({ shop: 'list', chores: 'week' })[gm] || null); });
+    view.querySelectorAll('[data-go]').forEach(el => el.onclick = ev => { ev.stopPropagation(); const [gm, gs] = el.dataset.go.split('/'); App.go(gm, gs || ({ shop: 'list', chores: 'week', budget: 'month' })[gm] || null); });
     if (App.modules.chores) App.modules.chores.bindHome(view);
     App.modules.split.bindQuick(view);
+    if (App.money) App.money.bindHome(view);
     if (App.extras) App.extras.bindStrip(view);
     const sw = view.querySelector('#sugWeek');
     if (sw) sw.onclick = () => App.modules.menu.openSuggest(App.mondayOf(App.today()));

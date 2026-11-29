@@ -266,15 +266,17 @@
         <select id="cur" style="width:105px">${curs.map(c => `<option ${c === e.currency ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
       <div id="rateBox"><label id="rateLbl"></label><input id="rate" type="text" inputmode="decimal" autocomplete="off" value="${esc(e.currency === 'EUR' ? '' : e.rate)}">
         <div class="muted" id="conv" style="margin-top:4px"></div></div>
-      <label>Pagado por</label><div class="seg" id="payer">${ps.map(p => `<button data-payer="${p.id}">${esc(p.name)}</button>`).join('')}</div>
+      <label>Pagado por</label><div class="seg" id="payer">${ps.map(p => `<button data-payer="${p.id}">${esc(p.name)}</button>`).join('')}${isNew && App.addCommonExpense ? '<button data-payer="common">🏦 Común</button>' : ''}</div>
+      <div class="note" id="commonNote" style="display:none">🏦 Sale de la cuenta común: cuenta en el presupuesto pero no cambia quién debe a quién.</div>
+      <div id="splitOnly">
       <label>Fecha</label><input id="date" type="date" value="${esc(e.date)}">
       <label>Grupo</label><div class="chips" id="groups"></div>
       <label>Categoría</label><div class="chips" id="cats"></div>
       <label>¿Cómo se reparte?</label>
       <div class="seg"><button data-mode="equal">A partes iguales</button><button data-mode="percent">%</button><button data-mode="exact">Importes</button></div>
-      <div id="splitBox"></div><div class="hint" id="splitHint"></div>
+      <div id="splitBox"></div><div class="hint" id="splitHint"></div></div>
       ${isNew ? '<label class="row check-line"><input type="checkbox" id="rec"> 🔁 Repetir cada mes (gasto fijo)</label>' : ''}
-      ${e.recurring ? '<div class="note">🔁 Gasto fijo: se apunta solo cada mes. Se cambia en Ajustes → Gastos fijos.</div>' : ''}
+      ${e.recurring ? '<div class="note">🔁 Gasto fijo: se apunta solo cada mes. Se cambia en Dinero → Presupuesto → Recibos.</div>' : ''}
       <div class="actions">${isNew ? '' : '<button class="danger" id="del">Eliminar</button>'}<button id="cancel">Cancelar</button><button class="primary" id="ok">Guardar</button></div>`);
     const $ = s => m.querySelector(s);
     const readAmount = () => App.num($('#amt').value) || 0;
@@ -305,6 +307,9 @@
 
     function refreshTop() {
       m.querySelectorAll('[data-payer]').forEach(b => b.classList.toggle('on', b.dataset.payer === e.paidBy));
+      const com = e.paidBy === 'common';
+      $('#splitOnly').style.display = com ? 'none' : ''; $('#commonNote').style.display = com ? '' : 'none';
+      if ($('#rec')) $('#rec').closest('label').style.display = com ? 'none' : '';
       m.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === e.mode));
       $('#rateBox').style.display = e.currency === 'EUR' ? 'none' : '';
       $('#rateLbl').textContent = `Tipo de cambio (1 € = ? ${e.currency})`;
@@ -426,6 +431,12 @@
     $('#ok').onclick = () => {
       const exp = build();
       if (!exp.category) { App.toast('Elige una categoría'); return; }
+      if (exp.paidBy === 'common') {
+        if (!(exp.amount > 0) || !(exp.rate > 0)) { App.toast('Importe no válido'); return; }
+        App.addCommonExpense({ id: 'tx' + exp.id, date: exp.date, amount: L.toEurCents(exp.amount, exp.currency, exp.rate) / 100, category: exp.category, description: exp.description });
+        App.closeSheet(); App.toast('🏦 Apuntado en la cuenta común');
+        return;
+      }
       const err = L.validateExpense(exp);
       if (err) { App.toast(err); return; }
       S.put('expense', exp);

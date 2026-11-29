@@ -186,17 +186,29 @@
   // ---------- Navegación ----------
   const MODS = [
     { id: 'home', icon: '🏠', name: 'Inicio', title: 'Inicio', subs: [] },
-    { id: 'split', icon: '💶', name: 'Gastos', title: 'Gastos', subs: [['balance', 'Saldo'], ['moves', 'Movimientos'], ['stats', 'Resumen']] },
-    { id: 'menu', icon: '📅', name: 'Menú', title: 'Menú', subs: [] },
-    { id: 'recipes', icon: '🍳', name: 'Recetas', title: 'Recetas', subs: [] },
-    { id: 'shop', icon: '🛒', name: 'Compra', title: 'Compra', subs: [['list', 'Lista'], ['pantry', 'Despensa'], ['prices', 'Productos'], ['analysis', 'Análisis']] },
+    { id: 'budget', icon: '📊', name: 'Presupuesto', title: 'Presupuesto', group: 'money', subs: [['month', 'Mes'], ['bills', 'Recibos'], ['year', 'Año']] },
+    { id: 'common', icon: '🏦', name: 'Común', title: 'Cuenta común', group: 'money', subs: [] },
+    { id: 'split', icon: '💶', name: 'Split', title: 'Gastos compartidos', group: 'money', subs: [['balance', 'Saldo'], ['moves', 'Movimientos'], ['stats', 'Resumen']] },
+    { id: 'personal', icon: '🔒', name: 'Personal', title: 'Personal', group: 'money', subs: [] },
+    { id: 'menu', icon: '📅', name: 'Menú', title: 'Menú', group: 'food', subs: [] },
+    { id: 'recipes', icon: '🍳', name: 'Recetas', title: 'Recetas', group: 'food', subs: [] },
+    { id: 'shop', icon: '🛒', name: 'Compra', title: 'Compra', group: 'food', subs: [['list', 'Lista'], ['pantry', 'Despensa'], ['prices', 'Productos'], ['analysis', 'Análisis']] },
     { id: 'chores', icon: '🧹', name: 'Tareas', title: 'Tareas', subs: [['week', 'Semana'], ['list', 'Tareas'], ['rank', 'Ranking']] },
     // Ajustes no va en la barra: se abre con el ⚙️ de la cabecera.
     { id: 'settings', icon: '⚙️', name: 'Ajustes', title: 'Ajustes', subs: [], hidden: true }
   ];
+  // La barra de abajo agrupa módulos: Dinero (presupuesto, cuenta común, Split, personal) y Comida (menú, recetas, compra).
+  const GROUPS = [
+    { id: 'home', icon: '🏠', name: 'Inicio' },
+    { id: 'money', icon: '💶', name: 'Dinero' },
+    { id: 'food', icon: '🍽️', name: 'Comida' },
+    { id: 'chores', icon: '🧹', name: 'Tareas' }
+  ];
+  const groupOf = mod => mod.group || mod.id;
+  const groupMods = g => MODS.filter(m => !m.hidden && groupOf(m) === g);
   // La app siempre se abre en Inicio; de cada módulo se recuerda la última pestaña.
   const nav = (() => { try { return JSON.parse(localStorage.getItem('splitcarlis.nav')) || {}; } catch (e) { return {}; } })();
-  App.nav = { mod: 'home', sub: Object.assign({ split: 'balance', shop: 'list' }, nav.sub || {}, { settings: 'hub' }) };
+  App.nav = { mod: 'home', sub: Object.assign({ split: 'balance', shop: 'list' }, nav.sub || {}, { settings: 'hub' }), last: Object.assign({ money: 'split', food: 'menu' }, nav.last || {}) };
   const saveNav = () => { try { localStorage.setItem('splitcarlis.nav', JSON.stringify(App.nav)); } catch (e) {} };
 
   // ---------- Atrás (gesto o botón del móvil) ----------
@@ -255,8 +267,11 @@
 
   const view = App.view = document.getElementById('view');
   const navEl = document.getElementById('nav');
-  navEl.innerHTML = MODS.filter(m => !m.hidden).map(m => `<button data-mod="${m.id}"><span class="ic">${m.icon}</span>${m.name}</button>`).join('');
-  navEl.querySelectorAll('[data-mod]').forEach(b => b.addEventListener('click', () => App.go(b.dataset.mod)));
+  navEl.innerHTML = GROUPS.map(g => `<button data-grp="${g.id}"><span class="ic">${g.icon}</span>${g.name}</button>`).join('');
+  navEl.querySelectorAll('[data-grp]').forEach(b => b.addEventListener('click', () => {
+    const g = b.dataset.grp, mods = groupMods(g), last = App.nav.last[g];
+    App.go(mods.some(m => m.id === last) ? last : mods[0].id);
+  }));
   document.getElementById('setBtn').addEventListener('click', () => App.go('settings', 'hub'));
   document.getElementById('syncBtn').addEventListener('click', () => { S.syncNow(); App.toast('Sincronizando…'); });
   const fab = document.getElementById('fab');
@@ -276,7 +291,7 @@
     else { t = '…'; }
     dot.className = 'dot ' + cls; txt.textContent = t;
     const mod = MODS.find(m => m.id === App.nav.mod) || MODS[0];
-    document.getElementById('title').textContent = mod.title;
+    document.getElementById('title').textContent = mod.group ? (GROUPS.find(g => g.id === mod.group) || mod).name : mod.title;
     const me = S.me() && App.person(S.me());
     document.getElementById('subtitle').textContent = me ? 'Hola, ' + me.name : 'Split Carlis';
   }
@@ -284,10 +299,13 @@
 
   function renderSubtabs(mod) {
     const el = document.getElementById('subtabs');
-    if (!mod.subs.length) { el.innerHTML = ''; el.hidden = true; return; }
+    const sibs = groupMods(groupOf(mod));
+    if (!mod.subs.length && sibs.length < 2) { el.innerHTML = ''; el.hidden = true; return; }
     el.hidden = false;
     const cur = App.nav.sub[mod.id];
-    el.innerHTML = `<div class="seg">${mod.subs.map(([id, name]) => `<button data-sub="${id}" class="${id === cur ? 'on' : ''}">${name}</button>`).join('')}</div>`;
+    el.innerHTML = (sibs.length > 1 ? `<div class="modtabs">${sibs.map(m => `<button data-gm="${m.id}" class="${m.id === mod.id ? 'on' : ''}"><span>${m.icon}</span>${m.name}</button>`).join('')}</div>` : '')
+      + (mod.subs.length ? `<div class="seg">${mod.subs.map(([id, name]) => `<button data-sub="${id}" class="${id === cur ? 'on' : ''}">${name}</button>`).join('')}</div>` : '');
+    el.querySelectorAll('[data-gm]').forEach(b => b.onclick = () => App.go(b.dataset.gm));
     el.querySelectorAll('[data-sub]').forEach(b => b.onclick = () => App.go(mod.id, b.dataset.sub));
   }
 
@@ -406,7 +424,8 @@ Prueba Ajustes → Forzar actualización de la app y vuelve a intentarlo.`);
     if (mod.subs.length && !mod.subs.some(s => s[0] === App.nav.sub[mod.id])) App.nav.sub[mod.id] = mod.subs[0][0];
     renderHeader();
     renderSubtabs(mod);
-    navEl.querySelectorAll('[data-mod]').forEach(b => b.classList.toggle('active', b.dataset.mod === mod.id));
+    navEl.querySelectorAll('[data-grp]').forEach(b => b.classList.toggle('active', b.dataset.grp === groupOf(mod)));
+    if (mod.group && App.nav.last[mod.group] !== mod.id) { App.nav.last[mod.group] = mod.id; saveNav(); }
     document.body.classList.toggle('on-settings', mod.id === 'settings');
     App.fabAction = null;
     // Conserva la posición de scroll al refrescar por sincronización.

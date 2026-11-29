@@ -425,6 +425,9 @@
     if (exp) {
       purchase.expense = exp.id;
       changes.push({ kind: 'expense', data: Object.assign({}, S.get(exp.id) || exp, { purchase: purchase.id }) });
+    } else if (mkExp && paidBy === 'common' && App.addCommonExpense) {
+      const t = App.addCommonExpense({ date, amount: SL.round2(total), category: S.get('c-super') ? 'c-super' : (App.categories()[0] || {}).id, description: 'Compra ' + store.name, purchase: purchase.id });
+      purchase.txn = t.id;
     } else if (mkExp) {
       const split = {}; ps.forEach(p => { split[p.id] = true; });
       const e = { id: App.uid(), description: 'Compra ' + store.name, amount: SL.round2(total), currency: 'EUR', rate: 1, paidBy, date,
@@ -444,7 +447,7 @@
     items.forEach(i => changes.push({ kind: 'shopitem', data: i, deleted: true }));
     S.putMany(changes);
     App.setCurrentStore(store.id);
-    if (App.modules.chores) App.modules.chores.shopDone(paidBy, date); // tarea «Hacer la compra» hecha
+    if (App.modules.chores) App.modules.chores.shopDone(paidBy === 'common' ? S.me() : paidBy, date); // tarea «Hacer la compra» hecha
     return purchase;
   }
   // El súper que suena en la descripción del gasto («Mercadona», «Día»…), o el habitual.
@@ -491,11 +494,11 @@
     const m = App.sheet(`<h3>✅ Terminar compra</h3>
       <div class="muted">${checked.length} producto${checked.length === 1 ? '' : 's'} en el carro. Se guardará la compra y se creará el gasto en Split.</div>
       <label>Súper</label><select id="st">${App.stores().map(s => `<option value="${s.id}" ${store && s.id === store.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
-      <label>Pagado por</label><div class="seg">${ps.map(p => `<button data-payer="${p.id}">${esc(p.name)}</button>`).join('')}</div>
+      <label>Pagado por</label><div class="seg">${ps.map(p => `<button data-payer="${p.id}">${esc(p.name)}</button>`).join('')}${App.addCommonExpense ? '<button data-payer="common">🏦 Común</button>' : ''}</div>
       <label>Total del ticket (€)</label><input id="tot" type="text" inputmode="decimal" autocomplete="off" class="amount-input">
       <div class="muted" id="est" style="margin-top:4px"></div>
       <label>Fecha</label><input id="date" type="date" value="${App.today()}">
-      <label class="row check-line"><input type="checkbox" id="mkExp" checked> Crear gasto en Split (🏠 Casa · 🛒 Supermercado · a medias)</label>
+      <label class="row check-line"><input type="checkbox" id="mkExp" checked> Apuntar el gasto (🛒 Supermercado: en Split a medias o en la cuenta común)</label>
       <div class="actions"><button id="cancel">Cancelar</button><button class="primary" id="ok">Terminar</button></div>`);
     const $ = s => m.querySelector(s);
     let touched = false;

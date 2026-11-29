@@ -255,6 +255,25 @@
     .item.pan .pq { min-width: 54px; font-size: 13px; }
     .qbtn.inlist { background: var(--pos-soft); color: var(--pos); }
     #subtabs .seg button { font-size: 13px; padding: 8px 2px; }
+    /* Dinero y Comida: pestañas de módulo encima de las pestañas de cada módulo */
+    .modtabs { display: flex; gap: 6px; max-width: 608px; margin: 0 auto 6px; overflow-x: auto; scrollbar-width: none; }
+    .modtabs::-webkit-scrollbar { display: none; }
+    .modtabs button { flex: 1 1 0; min-width: 0; padding: 5px 2px; border-radius: 12px; background: var(--raise); color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
+    .modtabs button span { display: block; font-size: 16px; }
+    .modtabs button.on { background: var(--accent); color: #fff; }
+    .bbar { position: relative; display: flex; height: 8px; border-radius: 4px; background: var(--raise); overflow: hidden; margin-top: 6px; }
+    .bbar > span { background: var(--accent); height: 100%; }
+    .bbar > i { height: 100%; background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--accent) 45%, transparent) 0 4px, transparent 4px 8px); }
+    .bbar > b { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text); opacity: .5; }
+    .bbar.warn > span { background: #e0a100; } .bbar.over > span { background: var(--neg); }
+    .daynum { width: 28px; text-align: center; font-weight: 800; color: var(--muted); flex: none; }
+    .ychart { display: flex; gap: 4px; align-items: flex-end; height: 140px; }
+    .ycol { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; }
+    .ycol em { font-style: normal; font-size: 11px; color: var(--muted); margin-top: 4px; }
+    .ybar { position: relative; flex: 1; width: 100%; display: flex; align-items: flex-end; }
+    .ybar > span { width: 100%; background: var(--accent); border-radius: 4px 4px 0 0; min-height: 2px; }
+    .ybar > span.over { background: var(--neg); }
+    .ybar > b { position: absolute; left: -2px; right: -2px; height: 0; border-top: 2px dashed var(--text); opacity: .35; }
     .tplrow { padding: 3px 0; } .tplrow select { padding: 8px 10px; font-size: 15px; }
     .essrow { align-items: flex-start; }
     .essin { gap: 6px; margin-top: 6px; flex-wrap: wrap; }
@@ -317,11 +336,11 @@
     .scanbtn { width: 46px; height: 48px; padding: 0; font-size: 20px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); flex: none; }
     .startcard .bar { margin-top: 10px; }
   </style>
-  <script src="look.js?v=22"></script>
+  <script src="look.js?v=23"></script>
 </head>
 <body class="noapp">
   <header>
-    <img src="cats-wide.jpg?v=22" alt="Monchi y Hierba" class="cats">
+    <img src="cats-wide.jpg?v=23" alt="Monchi y Hierba" class="cats">
     <div><h1 id="title">Split Carlis</h1><div class="sub" id="subtitle"></div></div>
     <button id="syncBtn" aria-label="Sincronizar"><span class="dot" id="syncDot"></span><span id="syncTxt"></span></button>
     <button id="setBtn" aria-label="Ajustes">⚙️</button>
@@ -330,22 +349,23 @@
   <main id="view"></main>
   <button class="fab" id="fab" aria-label="Añadir" hidden>+</button>
   <nav class="tabs" id="nav"></nav>
-  <script src="logic.js?v=22"></script>
-  <script src="shoplogic.js?v=22"></script>
-  <script src="store.js?v=22"></script>
-  <script src="defaults.js?v=22"></script>
-  <script src="catalog.js?v=22"></script>
-  <script src="core.js?v=22"></script>
-  <script src="mod-home.js?v=22"></script>
-  <script src="mod-split.js?v=22"></script>
-  <script src="mod-menu.js?v=22"></script>
-  <script src="mod-shop.js?v=22"></script>
-  <script src="mod-pantry.js?v=22"></script>
-  <script src="mod-chores.js?v=22"></script>
-  <script src="mod-auto.js?v=22"></script>
-  <script src="mod-extras.js?v=22"></script>
-  <script src="mod-edit.js?v=22"></script>
-  <script src="mod-settings.js?v=22"></script>
-  <script src="app.js?v=22"></script>
+  <script src="logic.js?v=23"></script>
+  <script src="shoplogic.js?v=23"></script>
+  <script src="store.js?v=23"></script>
+  <script src="defaults.js?v=23"></script>
+  <script src="catalog.js?v=23"></script>
+  <script src="core.js?v=23"></script>
+  <script src="mod-home.js?v=23"></script>
+  <script src="mod-split.js?v=23"></script>
+  <script src="mod-menu.js?v=23"></script>
+  <script src="mod-shop.js?v=23"></script>
+  <script src="mod-pantry.js?v=23"></script>
+  <script src="mod-chores.js?v=23"></script>
+  <script src="mod-auto.js?v=23"></script>
+  <script src="mod-extras.js?v=23"></script>
+  <script src="mod-money.js?v=23"></script>
+  <script src="mod-edit.js?v=23"></script>
+  <script src="mod-settings.js?v=23"></script>
+  <script src="app.js?v=23"></script>
 </body>
 </html>
