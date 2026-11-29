@@ -9,7 +9,9 @@
   App.byOrder = byOrder;
   App.people = () => S.list('person').sort((a, b) => a.name.localeCompare(b.name));
   App.groups = () => S.list('group').sort(byOrder);
-  App.categories = () => S.list('category').sort(byOrder);
+  // Categorías de gasto (las de ingreso llevan inc: true y van aparte).
+  App.categories = () => S.list('category').filter(c => !c.inc).sort(byOrder);
+  App.incCategories = () => S.list('category').filter(c => c.inc).sort(byOrder);
   // Cuántas veces se ha usado cada categoría los últimos 4 meses (gastos de Split y de la cuenta común).
   let usageV = -1, usage = {};
   App.catUsage = extra => {

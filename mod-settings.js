@@ -102,12 +102,17 @@
         <div class="card list">${App.categories().map((c, i, all) => `<div class="item"><div class="emoji">${esc(c.emoji)}</div><div class="grow tap" data-cat="${c.id}">${esc(c.name)}<div class="muted">${c.group ? esc(App.group(c.group).name) : 'Todos los grupos'}${App.catUsage()[c.id] ? ` · ${App.catUsage()[c.id]} uso${App.catUsage()[c.id] === 1 ? '' : 's'}` : ''}</div></div>
           <button class="qbtn" data-cmv="${i}|-1" ${i === 0 ? 'disabled' : ''} aria-label="Subir">↑</button><button class="qbtn" data-cmv="${i}|1" ${i === all.length - 1 ? 'disabled' : ''} aria-label="Bajar">↓</button></div>`).join('')}</div>
         <button class="block small" id="sortCats">📊 Ordenar por uso (las más usadas arriba)</button>
-        <button class="block small ghost" id="addCat">＋ Añadir categoría</button>`,
+        <button class="block small ghost" id="addCat">＋ Añadir categoría</button>
+        <h2>Categorías de ingresos</h2><div class="muted" style="margin:0 4px 6px">Para clasificar lo que entra (nómina, devoluciones, aportaciones…).</div>
+        <div class="card list">${App.incCategories().map(c => `<div class="item tap" data-icat="${c.id}"><div class="emoji">${esc(c.emoji)}</div><div class="grow">${esc(c.name)}</div>›</div>`).join('') || '<div class="muted" style="padding:8px">Se crean al abrir Dinero.</div>'}</div>
+        <button class="block small ghost" id="addICat">＋ Añadir categoría de ingresos</button>`,
       bind(view, $, on) {
         view.querySelectorAll('[data-group]').forEach(el => el.onclick = () => openGroupForm(S.get(el.dataset.group)));
         on('#addGroup', () => openGroupForm());
         view.querySelectorAll('[data-cat]').forEach(el => el.onclick = () => openCategoryForm(S.get(el.dataset.cat)));
         on('#addCat', () => openCategoryForm());
+        view.querySelectorAll('[data-icat]').forEach(el => el.onclick = () => openCategoryForm(S.get(el.dataset.icat), true));
+        on('#addICat', () => openCategoryForm(null, true));
         const cats = App.categories();
         const saveOrder = arr => S.putMany(arr.map((c, k) => ({ kind: 'category', data: Object.assign({}, c, { order: k }) })));
         view.querySelectorAll('[data-cmv]').forEach(b => b.onclick = () => {
@@ -319,14 +324,15 @@
     };
   }
 
-  function openCategoryForm(c) {
+  function openCategoryForm(c, inc) {
     const isNew = !c;
-    c = c ? Object.assign({}, c) : { id: 'c-' + App.uid(), name: '', emoji: '🏷️', group: null, order: App.categories().length + 1 };
+    c = c ? Object.assign({}, c) : Object.assign({ id: (inc ? 'i-' : 'c-') + App.uid(), name: '', emoji: inc ? '💰' : '🏷️', group: null, order: (inc ? App.incCategories() : App.categories()).length + 1 }, inc ? { inc: true } : {});
+    inc = !!c.inc;
     const m = App.sheet(`<h3>${isNew ? 'Nueva categoría' : 'Editar categoría'}</h3>
       <div class="row"><div style="width:80px"><label>Emoji</label><input id="em" value="${esc(c.emoji)}" maxlength="8" class="center"></div>
       <div class="grow"><label>Nombre</label><input id="nm" value="${esc(c.name)}" maxlength="30" autocomplete="off"></div></div>
-      <label>Aparece en el grupo</label><select id="gr"><option value="">Todos los grupos</option>
-        ${App.groups().map(g => `<option value="${g.id}" ${g.id === c.group ? 'selected' : ''}>${esc(g.emoji)} ${esc(g.name)}</option>`).join('')}</select>
+      <div style="${inc ? 'display:none' : ''}"><label>Aparece en el grupo</label><select id="gr"><option value="">Todos los grupos</option>
+        ${App.groups().map(g => `<option value="${g.id}" ${g.id === c.group ? 'selected' : ''}>${esc(g.emoji)} ${esc(g.name)}</option>`).join('')}</select></div>
       <div class="actions">${isNew ? '' : '<button class="danger" id="del">Eliminar</button>'}<button id="cancel">Cancelar</button><button class="primary" id="ok">Guardar</button></div>`);
     m.querySelector('#cancel').onclick = App.closeSheet;
     m.querySelector('#ok').onclick = () => {

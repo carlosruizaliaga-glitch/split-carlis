@@ -102,10 +102,14 @@
       group: b.group || (S.get('g-casa') ? 'g-casa' : (App.groups()[0] || {}).id), category: b.category, mode: 'equal', split, createdAt: Date.now(), recurring: b.id } };
   }
   const EXTRA_CATS = [['c-tabaco', '🚬', 'Tabaco'], ['c-efectivo', '💵', 'Efectivo (cajero)'], ['c-impuestos', '🏛️', 'Impuestos y multas']];
+  const INC_CATS = [['i-nomina', '💼', 'Nómina'], ['i-aportacion', '💰', 'Aportación a la común'], ['i-devolucion', '↩️', 'Devoluciones y reembolsos'], ['i-bizum', '📲', 'Bizum recibido'],
+    ['i-ventas', '🏷️', 'Ventas'], ['i-intereses', '📈', 'Intereses y rendimientos'], ['i-extra', '🎁', 'Regalos y extras'], ['i-otros', '📥', 'Otros ingresos']];
   function ensureCats() {
-    const miss = EXTRA_CATS.filter(c => !S.has(c[0]));
-    if (miss.length) S.putMany(miss.map((c, i) => ({ kind: 'category', data: { id: c[0], emoji: c[1], name: c[2], group: null, order: 40 + i } })));
+    const miss = EXTRA_CATS.filter(c => !S.has(c[0])).map((c, i) => ({ kind: 'category', data: { id: c[0], emoji: c[1], name: c[2], group: null, order: 40 + i } }))
+      .concat(INC_CATS.filter(c => !S.has(c[0])).map(c => ({ kind: 'category', data: { id: c[0], emoji: c[1], name: c[2], group: null, inc: true, order: INC_CATS.indexOf(c) } })));
+    if (miss.length) S.putMany(miss);
   }
+  const incCatOk = id => id && S.get(id) && S.get(id).inc ? id : null;
   // Apunta solo lo fijo que ya ha llegado (y las aportaciones). Ids fijos: aunque lo hagan los dos móviles, sale uno.
   function runAuto() {
     const today = App.today(), cur = App.monthOf(today), changes = [];
@@ -124,7 +128,7 @@
       for (let m = c.contribFrom, k = 0; m <= cur && k < 13; m = addMonths(m, 1), k++) {
         const id = `ctb-${pid}-${m}`, date = dayOf(m, c.contribDay);
         if (date > today || S.has(id)) continue;
-        changes.push({ kind: 'txn', data: { id, date, amount: r2(amt), type: 'in', person: pid, description: 'Aportación mensual', contrib: true, createdAt: Date.now() } });
+        changes.push({ kind: 'txn', data: { id, date, amount: r2(amt), type: 'in', person: pid, category: 'i-aportacion', description: 'Aportación mensual', contrib: true, createdAt: Date.now() } });
       }
     });
     // Los «Gastos fijos» de antes pasan a ser recibos (mismos ids de gasto: no se duplica nada).
@@ -166,7 +170,7 @@
     txns().filter(t => t.type === 'out' && (t.bill || t.viaPerson)).forEach(t => {
       const b = t.bill && S.get(t.bill), who = t.viaPerson || (b && b.via);
       if (!who || !S.get(who)) return;
-      want['via-' + t.id] = { id: 'via-' + t.id, date: t.date, amount: t.amount, type: 'in', person: who, description: `Paga ${b ? b.name : t.description || 'un gasto'} desde su cuenta`, viaOf: t.id, createdAt: t.createdAt || Date.now() };
+      want['via-' + t.id] = { id: 'via-' + t.id, date: t.date, amount: t.amount, type: 'in', person: who, description: `Paga ${b ? b.name : t.description || 'un gasto'} desde su cuenta`, category: 'i-aportacion', viaOf: t.id, createdAt: t.createdAt || Date.now() };
     });
     Object.values(want).forEach(w => {
       const cur = S.get(w.id);
@@ -739,6 +743,11 @@
     h += `<div class="card"><b>Por categoría</b><div class="muted" style="font-size:12px">Toca una para ver sus movimientos y su evolución</div>
       ${hbarsHtml(cats.slice(0, 12).map(k => ({ k, go: 'c:' + k, label: `${catOf(k).emoji} ${catOf(k).name}`, v: bc[k], note: anaPct(bc[k], totP) + '%' })), bc[cats[0]])}
       ${cats.length > 12 ? `<div class="muted" style="font-size:12px;margin-top:4px">y ${cats.length - 12} categorías más (en Movimientos → Filtros)</div>` : ''}</div>`;
+    // Entradas por categoría
+    const bi = {}; per.filter(x => x.type === 'in').forEach(x => { const k = x.category || '__none'; bi[k] = r2((bi[k] || 0) + x.amount); });
+    const icats = Object.keys(bi).sort((a, b) => bi[b] - bi[a]), totI = r2(Object.values(bi).reduce((a, x) => a + x, 0));
+    if (icats.length) h += `<div class="card"><b>${esc(W.inName)} por tipo</b><div class="muted" style="font-size:12px">Toca uno para ver sus movimientos</div>
+      ${hbarsHtml(icats.map(k => ({ k, go: k === '__none' ? 'dir:in' : `c:${k}|dir:in`, label: k === '__none' ? '❓ Sin tipo' : `${catOf(k).emoji} ${catOf(k).name}`, v: bi[k], note: anaPct(bi[k], totI) + '%' })), bi[icats[0]])}</div>`;
     // Día de la semana
     const wd = [0, 0, 0, 0, 0, 0, 0], wn = ['L', 'M', 'X', 'J', 'V', 'S', 'D'], wl = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
     per.filter(x => x.type === 'out' && x.amount <= 500).forEach(x => { wd[(new Date(x.date + 'T12:00:00').getDay() + 6) % 7] += x.amount; });
@@ -834,10 +843,10 @@
   }
   function openFilters(scope) {
     const F = fState(scope), list = scopeMovs(scope), ps = App.people();
-    const used = [...new Set(list.filter(x => x.type === 'out').map(x => x.category).filter(Boolean))].sort((a, b) => catOf(a).name.localeCompare(catOf(b).name, 'es'));
+    const used = [...new Set(list.filter(x => x.type === 'out' || x.type === 'in').map(x => x.category).filter(Boolean))].sort((a, b) => (!!(S.get(a) || {}).inc - !!(S.get(b) || {}).inc) || catOf(a).name.localeCompare(catOf(b).name, 'es'));
     const seg = (key, opts) => `<div class="seg">${opts.map(([v, t]) => `<button data-fs="${key}|${v}" class="${(F[key] || '') === v ? 'on' : ''}">${t}</button>`).join('')}</div>`;
     const sh = App.sheet(`<h3>⚙️ Filtros</h3>
-      <label>Categoría</label><select id="fcat"><option value="">Todas</option>${used.map(k => `<option value="${k}" ${F.cat === k ? 'selected' : ''}>${esc(catOf(k).emoji)} ${esc(catOf(k).name)}</option>`).join('')}</select>
+      <label>Categoría</label><select id="fcat"><option value="">Todas</option>${used.map(k => `<option value="${k}" ${F.cat === k ? 'selected' : ''}>${(S.get(k) || {}).inc ? '⬆ ' : ''}${esc(catOf(k).emoji)} ${esc(catOf(k).name)}</option>`).join('')}</select>
       <label>Tipo</label>${seg('dir', [['', 'Todo'], ['out', 'Gastos'], ['in', 'Entradas'], ['move', '🔁 Entre cuentas']])}
       ${scope !== 'personal' ? `<label>${scope === 'home' ? 'Quién pagó / aportó' : 'Quién aportó'}</label>${seg('who', [['', 'Todos']].concat(ps.map(p => [p.id, esc(p.name)])))}` : ''}
       ${scope === 'home' ? `<label>Origen</label>${seg('src', [['', 'Todo'], ['common', '🏦 Común'], ['split', '💶 Split']])}` : ''}
@@ -870,7 +879,7 @@
   }
   function movRow(x) {
     const mv = x.type === 'move', isIn = x.type === 'in' || (mv && x.dir === 'in'), home = x.type === 'home' || mv;
-    const cat = mv ? { emoji: '🔁', name: 'Movimiento entre cuentas' } : isIn ? { emoji: '💰', name: x.src === 'personal' ? 'Ingreso' : 'Entrada' } : x.type === 'home' ? { emoji: '🏠', name: 'De la casa' } : catOf(x.category);
+    const cat = mv ? { emoji: '🔁', name: 'Movimiento entre cuentas' } : isIn ? (incCatOk(x.category) ? catOf(x.category) : { emoji: '💰', name: x.src === 'personal' ? 'Ingreso' : 'Entrada' }) : x.type === 'home' ? { emoji: '🏠', name: 'De la casa' } : catOf(x.category);
     const who = x.who && x.src !== 'personal' ? (App.person(x.who) || {}).name : '';
     const meta = [App.fmtDate(x.date), cat.name, x.src === 'split' ? `💶 pagó ${who}` : x.src === 'common' ? (isIn && who ? `🏦 ${who}` : '🏦 común') : '', home ? 'no cuenta' : ''].filter(Boolean).join(' · ');
     return `<div class="item tap" data-mov="${x.src}|${x.id}"${home ? ' style="opacity:.6"' : ''}><div class="emoji">${esc(cat.emoji)}</div><div class="grow"><div class="ellipsis">${esc(x.desc || cat.name)}</div><div class="muted ellipsis">${esc(meta)}</div></div>
@@ -1050,7 +1059,8 @@
       <label>Importe (€)</label><input id="amt" type="text" inputmode="decimal" autocomplete="off" class="amount-input" value="${t.amount ? String(t.amount).replace('.', ',') : ''}" placeholder="0">
       <label>Descripción</label><input id="desc" value="${esc(t.description || '')}" maxlength="60" autocomplete="off" placeholder="Ej: Comunidad">
       <div id="outBox"><label>Categoría</label><div class="chips" id="cats"></div></div>
-      <div id="inBox"><label>Quién mete el dinero</label><div class="seg">${ps.map(p => `<button data-pp="${p.id}">${esc(p.name)}</button>`).join('')}<button data-pp="">Otro (devolución…)</button></div></div>
+      <div id="inBox"><label>Quién mete el dinero</label><div class="seg">${ps.map(p => `<button data-pp="${p.id}">${esc(p.name)}</button>`).join('')}<button data-pp="">Otro (devolución…)</button></div>
+        <label>Tipo de entrada</label><div class="chips" id="icats"></div></div>
       <label>Fecha</label><input id="date" type="date" value="${esc(t.date)}">
       <label class="row check-line"><input type="checkbox" id="mv" ${t.transfer ? 'checked' : ''}> 🔁 Movimiento entre cuentas</label>
       <div class="muted" style="font-size:12px;margin-top:-4px">No cuenta como gasto ni como aportación (sí en el saldo). Para traspasos, reembolsos que se compensan, etc.</div>
@@ -1061,12 +1071,13 @@
       sh.querySelectorAll('[data-ty]').forEach(b => b.classList.toggle('on', b.dataset.ty === t.type));
       sh.querySelectorAll('[data-pp]').forEach(b => b.classList.toggle('on', b.dataset.pp === (t.person || '')));
       $('#outBox').style.display = t.type === 'out' ? '' : 'none'; $('#inBox').style.display = t.type === 'in' ? '' : 'none';
-      $('#cats').innerHTML = App.catChips(t.category, { collapse: true, open: moreCats });
+      $('#cats').innerHTML = t.type === 'out' ? App.catChips(t.category, { collapse: true, open: moreCats }) : '';
+      $('#icats').innerHTML = t.type === 'in' ? App.catChips(t.category, { list: App.incCategories() }) : '';
       sh.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { t.category = b.dataset.cat; draw(); });
       sh.querySelectorAll('[data-morecats]').forEach(b => b.onclick = () => { moreCats = true; draw(); });
     };
-    sh.querySelectorAll('[data-ty]').forEach(b => b.onclick = () => { t.type = b.dataset.ty; draw(); });
-    sh.querySelectorAll('[data-pp]').forEach(b => b.onclick = () => { t.person = b.dataset.pp || null; draw(); });
+    sh.querySelectorAll('[data-ty]').forEach(b => b.onclick = () => { if (t.type !== b.dataset.ty) t.category = ''; t.type = b.dataset.ty; draw(); });
+    sh.querySelectorAll('[data-pp]').forEach(b => b.onclick = () => { t.person = b.dataset.pp || null; if (t.person && !t.category) t.category = incCatOk('i-aportacion') || ''; draw(); });
     $('#cancel').onclick = App.closeSheet;
     $('#ok').onclick = () => {
       const v = App.num($('#amt').value);
@@ -1074,7 +1085,7 @@
       const mv = $('#mv').checked;
       if (t.type === 'out' && !t.category && !mv) { App.toast('Elige una categoría'); return; }
       Object.assign(t, { amount: r2(v), description: $('#desc').value.trim(), date: $('#date').value || App.today() });
-      if (t.type === 'in') delete t.category;
+      if (t.type === 'in' && !t.category) delete t.category;
       if (mv) t.transfer = true; else delete t.transfer;
       S.put('txn', t); App.closeSheet(); App.toast(mv ? '🔁 Guardado como movimiento entre cuentas' : t.type === 'in' ? 'Aportación guardada' : 'Gasto de la cuenta común guardado');
     };
@@ -1400,6 +1411,7 @@
       <div id="cb"><label>Categoría</label><div class="chips" id="cats"></div>
         <label>¿De quién es el gasto?</label><div class="seg"><button data-md="mine">👤 Solo mío</button><button data-md="split">💶 A medias</button><button data-md="home">🏠 De la casa</button></div>
         <div class="note" id="mdHint" style="margin-top:6px"></div></div>
+      <div id="ib"><label>Tipo de ingreso</label><div class="chips" id="icats"></div></div>
       <label>Fecha</label><input id="date" type="date" value="${esc(x.date)}">
       <label class="row check-line"><input type="checkbox" id="mv" ${isMove ? 'checked' : ''}> 🔁 Movimiento entre cuentas</label>
       <div class="muted" style="font-size:12px;margin-top:-4px">No cuenta como gasto ni como ingreso. Para traspasos entre tus cuentas, etc.</div>
@@ -1409,7 +1421,8 @@
     const draw = () => {
       sh.querySelectorAll('[data-ty]').forEach(b => b.classList.toggle('on', b.dataset.ty === (isOut() ? 'out' : 'in')));
       sh.querySelectorAll('[data-md]').forEach(b => b.classList.toggle('on', b.dataset.md === mode));
-      $('#cb').style.display = isOut() ? '' : 'none';
+      $('#cb').style.display = isOut() ? '' : 'none'; $('#ib').style.display = isOut() ? 'none' : '';
+      $('#icats').innerHTML = isOut() ? '' : App.catChips(x.category, { list: App.incCategories() });
       $('#desc').placeholder = isOut() ? 'Ej: Gimnasio' : 'Ej: Nómina';
       const v = App.num($('#amt').value) || 0, half = others.length ? r2(v * others.length / (others.length + 1)) : 0;
       $('#mdHint').innerHTML = mode === 'split'
@@ -1418,11 +1431,11 @@
           ? 'Se apunta en la cuenta común como gasto de la casa (sale en Presupuesto) y como aportación tuya por lo mismo: no crea deuda. Aquí no suma.'
           : 'Solo cuenta en tu parte personal. Nadie más lo ve.';
       const extra = {}; pMovs().forEach(y => { if (y.type === 'out' && y.category) extra[y.category] = (extra[y.category] || 0) + 1; });
-      $('#cats').innerHTML = App.catChips(x.category, { collapse: true, open: moreCats, extra });
+      $('#cats').innerHTML = isOut() ? App.catChips(x.category, { collapse: true, open: moreCats, extra }) : '';
       sh.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { x.category = b.dataset.cat; draw(); });
       sh.querySelectorAll('[data-morecats]').forEach(b => b.onclick = () => { moreCats = true; draw(); });
     };
-    sh.querySelectorAll('[data-ty]').forEach(b => b.onclick = () => { x.type = b.dataset.ty === 'in' ? 'in' : (mode === 'home' ? 'home' : 'out'); draw(); });
+    sh.querySelectorAll('[data-ty]').forEach(b => b.onclick = () => { const nt = b.dataset.ty === 'in' ? 'in' : (mode === 'home' ? 'home' : 'out'); if ((nt === 'in') !== (x.type === 'in')) x.category = ''; x.type = nt; draw(); });
     sh.querySelectorAll('[data-md]').forEach(b => b.onclick = () => { mode = b.dataset.md; x.type = mode === 'home' ? 'home' : 'out'; draw(); });
     $('#amt').oninput = draw;
     $('#cancel').onclick = App.closeSheet;
@@ -1433,7 +1446,7 @@
       if (isOut() && !x.category && !isMove) { App.toast('Elige una categoría'); return; }
       if (isMove) mode = 'mine';
       Object.assign(x, { amount: r2(v), desc: $('#desc').value.trim(), date: $('#date').value || App.today() });
-      if (!isOut()) { x.category = null; mode = 'mine'; }
+      if (!isOut()) { if (!incCatOk(x.category)) x.category = null; mode = 'mine'; }
       const changes = [], desc = x.desc || catOf(x.category).name;
       // Split: crear o actualizar el gasto compartido; quitarlo si ya no es a medias.
       if (mode === 'split') {
@@ -1644,6 +1657,9 @@
     [/RESTAUR|BURGER|MCDONALD|TELEPIZZA|DOMINO|GLOVO|JUST EAT|UBER EATS|DELIVEROO|PIZZ|SUSHI|KEBAB|VIPS|GOIKO|FOSTER|TAPAS|ASADOR|MESON/, 'c-restaurantes'],
     [/AMAZON|AMZN|ALIEXPRESS|EL CORTE INGLES|FNAC|MEDIA ?MARKT|PCCOMPONENTES/, 'c-otros']
   ];
+  const KW_IN = [[/NOMINA|SALARIO/, 'i-nomina'], [/BIZUM RECIBIDO/, 'i-bizum'], [/DEVOLUCION|ABONO|REEMBOLSO|REINTEGRO DE|RETROCESION/, 'i-devolucion'],
+    [/INTERES|DIVIDENDO|RENDIMIENTO|REMUNERACION|CASHBACK/, 'i-intereses'], [/WALLAPOP|VINTED|MILANUNCIOS/, 'i-ventas']];
+  const INGMAP_IN = [[/NOMINA|PENSION/, 'i-nomina'], [/BIZUM/, 'i-bizum'], [/INTERES|RENDIMIENTO|INVERSION/, 'i-intereses'], [/DEVOLUCION|REEMBOLSO/, 'i-devolucion']];
   // Categorías de ING → las vuestras (por si no hay palabra clave).
   const INGMAP = [
     [/BILLETES/, 'c-vuelos'], [/ESTANCO|TABACO/, 'c-tabaco'], [/CAJERO/, 'c-efectivo'], [/IMPUESTO|TASA|MULTA/, 'c-impuestos'], [/CARSHARING/, 'c-transporte'],
@@ -1672,17 +1688,19 @@
     const refund = acc === 'personal' && r.amount > 0 && /DEVOLUCION|ABONO COMPRA/.test(d);
     const type = r.amount > 0 && !refund ? 'in' : 'out', extra = refund ? { refund: true } : {};
     const rule = (rules || []).find(x => x.k && (x.k === key || d.includes(x.k)) && (x.type || type) === type);
-    if (rule) return Object.assign({ type, category: type === 'out' ? (/^__(home|move)$/.test(rule.cat) ? rule.cat : catOk(rule.cat)) : null, person: rule.person || null, how: 'regla' }, extra);
+    if (rule) return Object.assign({ type, category: /^__(home|move)$/.test(rule.cat) ? rule.cat : type === 'out' ? catOk(rule.cat) : incCatOk(rule.cat), person: rule.person || null, how: 'regla' }, extra);
     // Traspasos entre tus propias cuentas: ni ingreso ni gasto (salen desmarcados).
     if (acc === 'personal' && (/TRASPASO ENTRE CUENTAS|MOVIMIENTOS EXCLUIDOS/.test(ic) || /^TRASPASO (RECIBIDO|INTERNO|EMITIDO)/.test(d)))
       return { type, category: '__move', person: '__move', how: 'traspaso entre tus cuentas' };
     if (type === 'in') {
       if (acc === 'common') {
-        const p = App.people().find(pp => d.includes(norm(pp.name))); if (p) return { type, person: p.id, how: 'persona' };
+        const p = App.people().find(pp => d.includes(norm(pp.name))); if (p) return { type, person: p.id, category: incCatOk('i-aportacion'), how: 'persona' };
         const fx = Object.entries(cfg().contrib || {}).find(([, v]) => Math.abs(v - r.amount) < 0.011);
-        if (fx) return { type, person: fx[0], how: 'importe de su aportación fija' };
+        if (fx) return { type, person: fx[0], category: incCatOk('i-aportacion'), how: 'importe de su aportación fija' };
       }
-      return { type, person: null, how: '' };
+      for (const [re, cat] of KW_IN) if (re.test(d) && incCatOk(cat)) return { type, person: null, category: cat, how: 'concepto' };
+      for (const [re, cat] of INGMAP_IN) if (re.test(ic) && incCatOk(cat)) return { type, person: null, category: cat, how: 'ING' };
+      return { type, person: null, category: null, how: '' };
     }
     for (const [re, cat] of KW) if (re.test(d) && catOk(cat)) return Object.assign({ type, category: cat, how: 'comercio' }, extra);
     if (ic) for (const part of ic.split(' / ').reverse().concat(ic)) for (const [re, cat] of INGMAP) if (re.test(part) && catOk(cat)) return Object.assign({ type, category: cat, how: 'ING' }, extra);
@@ -1812,6 +1830,7 @@
     };
     let filter = 'todo';
     const opts = cats => `<option value="">❓ Sin categoría</option>` + cats.map(k => `<option value="${k.id}">${esc(k.emoji)} ${esc(k.name)}</option>`).join('');
+    const incOpts = opts(App.incCategories()) + `<option value="__move">🔁 Movimiento entre cuentas (no cuenta)</option>`;
     const catOpts = opts(App.categories()) + `<option value="__move">🔁 Movimiento entre cuentas (no cuenta)</option>` + (acc === 'personal' ? `<option value="__home">🏠 De la casa (no cuenta en lo personal)</option>` : '');
     const draw = () => {
       const vis = items.filter(it => !it.dup && it.date >= from && it.date <= to);
@@ -1834,8 +1853,8 @@
             <div class="grow" style="min-width:0"><div class="ellipsis"><b>${esc(it.desc || '(sin concepto)')}</b></div><div class="muted ellipsis" style="font-size:12px">${esc(App.fmtDate(it.date))}${it.ingCat ? ' · ING: ' + esc(it.ingCat) : ''}${it.how ? ' · por ' + it.how : ''}</div></div>
             <b class="${it.amount > 0 ? 'pos' : ''}">${it.amount > 0 ? '+' : ''}${euros(it.amount)}</b></div>
             ${it.type === 'out' ? `<select data-icat="${i}" class="${it.category ? '' : 'need'}">${catOpts}</select>`
-              : acc === 'common' ? `<div class="seg" style="margin-top:6px">${App.people().map(p => `<button data-iper="${i}|${p.id}" class="${it.person === p.id ? 'on' : ''}">💰 ${esc(p.name)}</button>`).join('')}<button data-iper="${i}|" class="${!it.person ? 'on' : ''}">Otro ingreso</button><button data-iper="${i}|__move" class="${it.person === '__move' ? 'on' : ''}">🔁 Entre cuentas</button></div>`
-              : `<div class="seg" style="margin-top:6px"><button data-imv="${i}|" class="${it.category !== '__move' ? 'on' : ''}">💰 Ingreso</button><button data-imv="${i}|__move" class="${it.category === '__move' ? 'on' : ''}">🔁 Entre cuentas</button></div>
+              : acc === 'common' ? `<div class="seg" style="margin-top:6px">${App.people().map(p => `<button data-iper="${i}|${p.id}" class="${it.person === p.id ? 'on' : ''}">💰 ${esc(p.name)}</button>`).join('')}<button data-iper="${i}|" class="${!it.person ? 'on' : ''}">Otro ingreso</button></div><select data-icat="${i}">${incOpts}</select>`
+              : `<select data-icat="${i}">${incOpts}</select>
                  <input data-idesc="${i}" value="${esc(it.note || '')}" placeholder="Nota (opcional, p. ej. Nómina)" style="margin-top:6px">`}
             ${it.match && it.diff != null ? `<div class="note" style="margin:6px 0 0">⚠️ En la app ponía ${euros(it.diff)} y el banco cobró ${euros(Math.abs(it.amount))}: se corrige el apunte${S.get((S.get(it.match) || {}).bill) && !S.get(S.get(it.match).bill).variable ? ' y el recibo fijo pasa a ' + euros(Math.abs(it.amount)) : ''}.</div>` : it.match ? `<div class="muted" style="font-size:12px;margin-top:4px">🔗 Ya estaba en la app: se enlaza con el banco (fecha e importe del banco), no se duplica</div>` : ''}
             ${it.splitDup ? `<div class="note" style="margin:6px 0 0">⚠️ Parece ya apuntado en Split: «${esc((S.get(it.splitDup) || {}).description || '')}» ${esc(App.fmtDate((S.get(it.splitDup) || {}).date || it.date))}
@@ -1843,9 +1862,9 @@
           </div>`;
         }).join('') || '<div class="muted" style="padding:10px">Nada que mostrar con este filtro.</div>'}</div>
         <div class="actions"><button id="cancel">Cancelar</button><button class="primary" id="go">Importar ${sel.length}</button></div>`;
-      $('#imp').querySelectorAll('[data-icat]').forEach(s => { s.value = items[+s.dataset.icat].category || ''; s.onchange = () => { const it = items[+s.dataset.icat]; it.category = s.value || null; it.how = 'tú'; s.classList.toggle('need', !s.value); }; });
+      $('#imp').querySelectorAll('[data-icat]').forEach(s => { s.value = items[+s.dataset.icat].category || ''; s.onchange = () => { const it = items[+s.dataset.icat]; it.category = s.value || null; it.how = 'tú'; if (it.type === 'out') s.classList.toggle('need', !s.value); }; });
       $('#imp').querySelectorAll('[data-ion]').forEach(x => x.onchange = () => { items[+x.dataset.ion].on = x.checked; draw(); });
-      $('#imp').querySelectorAll('[data-iper]').forEach(b => b.onclick = () => { const [i, p] = b.dataset.iper.split('|'); items[+i].person = p || null; items[+i].how = 'tú'; draw(); });
+      $('#imp').querySelectorAll('[data-iper]').forEach(b => b.onclick = () => { const [i, p] = b.dataset.iper.split('|'), it = items[+i]; it.person = p || null; it.how = 'tú'; if (p && !it.category) it.category = incCatOk('i-aportacion'); draw(); });
       $('#imp').querySelectorAll('[data-imv]').forEach(b => b.onclick = () => { const [i, v] = b.dataset.imv.split('|'); items[+i].category = v || null; items[+i].how = 'tú'; draw(); });
       $('#imp').querySelectorAll('[data-idesc]').forEach(x => x.oninput = () => { items[+x.dataset.idesc].note = x.value; });
       $('#imp').querySelectorAll('[data-isd]').forEach(b => b.onclick = () => { const [i, a] = b.dataset.isd.split('|'); items[+i].splitAct = a; draw(); });
@@ -1868,7 +1887,7 @@
       // Conceptos genéricos (traspasos, transferencias, bizums…) no sirven como regla: cada uno es distinto.
       if (/^(TRASPASO|TRANSFERENCIA|INTERNACIONAL|BIZUM|INGRESO|DEVOLUCION|REINTEGRO|INTERNO|RECIBO PAYPAL|PAYPAL)/.test(k) || /^(TRASPASO|TRANSFERENCIA|BIZUM|INGRESO|DEVOLUCION)/.test(norm(it.desc))) return;
       if (it.type === 'out' && it.category && it.category !== it.cl0.category) learned.push({ k, cat: it.category, type: 'out' });
-      if (it.type === 'in' && acc === 'common' && it.person !== it.cl0.person) learned.push({ k, person: it.person, type: 'in' });
+      if (it.type === 'in' && ((acc === 'common' && it.person !== it.cl0.person) || it.category !== it.cl0.category)) learned.push({ k, person: acc === 'common' ? it.person : undefined, cat: it.category || undefined, type: 'in' });
     });
     const merge = (old, add) => { const m = {}; (old || []).concat(add).forEach(r => { m[r.type + '|' + r.k] = r; }); return Object.values(m).slice(-500); };
     if (acc === 'common') {
@@ -1885,9 +1904,10 @@
           return;
         }
         const t = { id: it.id, date: it.date, amount: r2(Math.abs(it.amount)), type: it.type, description: it.desc, source: 'ing', createdAt: Date.now() };
-        const mv = it.type === 'out' ? it.category === '__move' : it.person === '__move';
+        const mv = it.category === '__move' || it.person === '__move';
         if (mv) t.transfer = true;
-        else if (it.type === 'out') t.category = it.category || (S.get('c-otros') ? 'c-otros' : null); else if (it.person) t.person = it.person;
+        else if (it.type === 'out') t.category = it.category || (S.get('c-otros') ? 'c-otros' : null);
+        else { if (it.person) t.person = it.person; if (it.category) t.category = it.category; }
         changes.push({ kind: 'txn', data: t });
         // Aportación real de alguien: sustituye a la fija de ese mes (para no contarla dos veces).
         if (it.type === 'in' && it.person && it.person !== '__move') {
@@ -1904,7 +1924,7 @@
       App.toast('⏳ Cifrando…');
       for (const it of list) {
         const home = it.type === 'out' && it.category === '__home', mv = it.category === '__move';
-        await vaultPut(it.id, { t: 'mov', date: it.date, amount: r2(Math.abs(it.amount)) * (it.refund ? -1 : 1), type: home ? 'home' : it.type, move: mv || undefined, category: it.type === 'out' && !home && !mv ? (it.category || 'c-otros') : null, desc: it.note || it.desc, src: 'ing', bal: it.balance != null && isFinite(it.balance) ? it.balance : undefined, bo: it.bo });
+        await vaultPut(it.id, { t: 'mov', date: it.date, amount: r2(Math.abs(it.amount)) * (it.refund ? -1 : 1), type: home ? 'home' : it.type, move: mv || undefined, category: mv || home ? null : it.type === 'out' ? (it.category || 'c-otros') : (it.category || null), desc: it.note || it.desc, src: 'ing', bal: it.balance != null && isFinite(it.balance) ? it.balance : undefined, bo: it.bo });
       }
       const pc = pCfg();
       await vaultPut(`vc-${V.pid}`, Object.assign({}, pc, { t: 'cfg', rules: merge(pc.rules, learned) }));
