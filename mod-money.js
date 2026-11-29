@@ -280,6 +280,11 @@
       if (off.length) h += `<h2>Pausados</h2><div class="card list">${off.map(b => `<div class="item tap" data-be="${b.id}"><div class="emoji">${esc(b.emoji || '🧾')}</div><div class="grow">${esc(b.name)}</div><span class="muted">${euros(b.amount || 0)}</span></div>`).join('')}</div>`;
       const fixedC = r2(list.filter(b => b.active !== false && b.account === COMMON).reduce((a, b) => a + (b.variable ? lastAmount(b) : b.amount || 0), 0));
       h += `<div class="muted center" style="margin:8px 0">Recibos de la cuenta común: ≈ ${euros(fixedC)} al mes</div>`;
+      const on = list.filter(b => b.active !== false);
+      h += `<h2>Todos los recibos</h2><div class="card list">${on.map(b => `<div class="item tap" data-be="${b.id}"><div class="emoji">${esc(b.emoji || catOf(b.category).emoji)}</div>
+        <div class="grow"><div class="ellipsis">${esc(b.name)}</div><div class="muted ellipsis">Día ${b.day} · ${accName(b.account)}${b.variable ? ' · variable' : ''}</div></div>
+        <span>${b.variable ? '≈ ' : ''}${euros(b.variable ? lastAmount(b) : b.amount || 0)}</span><span class="muted">✏️</span></div>`).join('')}</div>
+        <div class="btnrow"><button id="addBill">＋ Añadir recibo</button><button id="quickBills">⚡ Varios a la vez</button></div>`;
     }
     view.innerHTML = h;
     bindMonthNav(view, d => { bMonth = d ? addMonths(bMonth, d) : App.monthOf(App.today()); });
@@ -289,22 +294,61 @@
     view.querySelectorAll('[data-be]').forEach(el => el.onclick = () => openBill(S.get(el.dataset.be)));
     App.fabAction = () => openBill(null);
   }
+  // Varios recibos de golpe: los típicos de casa (editables) y los que añadas. Todo se puede cambiar antes de crear.
   function openQuickBills() {
     const T = [['c-alquiler', '🔑', 'Alquiler', false, 1], ['c-comunidad', '🏢', 'Comunidad', false, 5], ['c-luz', '💡', 'Luz', true, 10], ['c-agua', '💧', 'Agua', true, 15],
-      ['c-gas', '🔥', 'Gas', true, 12], ['c-internet', '📶', 'Internet y móvil', false, 3], ['c-seguros', '🛡️', 'Seguro del hogar', false, 1]].filter(x => S.get(x[0]));
-    const pick = {}; T.forEach(x => { pick[x[0] + x[2]] = true; });
-    const sh = App.sheet(`<h3>⚡ Recibos típicos</h3><div class="muted">Se crean desde la cuenta común y empiezan este mes. Luego entra en cada uno para poner el importe y el día.</div>
-      <div class="list tight" style="margin-top:8px">${T.map(x => `<label class="item check"><input type="checkbox" data-qb="${x[0] + x[2]}" checked><div class="emoji">${x[1]}</div><div class="grow">${x[2]}<div class="muted">${x[3] ? 'Importe variable' : 'Importe fijo'} · día ${x[4]}</div></div></label>`).join('')}</div>
+      ['c-gas', '🔥', 'Gas', true, 12], ['c-internet', '📶', 'Internet y móvil', false, 3], ['c-seguros', '🛡️', 'Seguro del hogar', false, 1]];
+    const have = new Set(bills().map(x => x.category + '|' + x.name.toLowerCase()));
+    const rows = T.filter(x => S.get(x[0]) && !have.has(x[0] + '|' + x[2].toLowerCase()))
+      .map(x => ({ on: true, category: x[0], name: x[2], variable: x[3], day: x[4], amount: '' }));
+    let account = COMMON;
+    const ps = App.people();
+    const sh = App.sheet(`<h3>⚡ Añadir recibos</h3><div class="muted">Pon el importe y el día de cada uno (en los variables, el importe es orientativo). Quita los que no tengáis.</div>
+      <label>Se pagan desde</label><div class="seg" id="qacc"><button data-acc="${COMMON}">🏦 Común</button>${ps.map(p => `<button data-acc="${p.id}">${esc(p.name)}</button>`).join('')}</div>
+      <div id="qrows" style="margin-top:8px"></div>
+      <button class="block small ghost" id="qadd">＋ Añadir otro recibo</button>
       <div class="actions"><button id="cancel">Cancelar</button><button class="primary" id="ok">Crear</button></div>`);
-    sh.querySelectorAll('[data-qb]').forEach(i => i.onchange = () => { pick[i.dataset.qb] = i.checked; });
-    sh.querySelector('#cancel').onclick = App.closeSheet;
-    sh.querySelector('#ok').onclick = () => {
-      const cur = App.monthOf(App.today());
-      const sel = T.filter(x => pick[x[0] + x[2]]);
-      // Sin importe aún: se crean pausados como «variables» para que pidan el importe y no apunten 0 €.
-      S.putMany(sel.map((x, i) => ({ kind: 'bill', data: { id: 'bill' + App.uid(), name: x[2], emoji: x[1], category: x[0], amount: 0, variable: true, day: x[4], account: COMMON, active: true, from: cur, order: i } })));
-      App.closeSheet(); App.toast(`${sel.length} recibos creados: pon el importe al confirmarlos`);
+    const $ = x => sh.querySelector(x);
+    const catSel = (r, i) => `<select data-qc="${i}" style="margin-top:6px">${App.categories().map(c => `<option value="${c.id}" ${c.id === r.category ? 'selected' : ''}>${esc(c.emoji)} ${esc(c.name)}</option>`).join('')}</select>`;
+    const draw = () => {
+      sh.querySelectorAll('[data-acc]').forEach(x => x.classList.toggle('on', x.dataset.acc === account));
+      $('#qrows').innerHTML = rows.map((r, i) => `<div class="qbrow${r.on ? '' : ' off'}">
+        <div class="row"><input type="checkbox" data-qon="${i}" ${r.on ? 'checked' : ''}><span class="emoji">${esc(catOf(r.category).emoji)}</span>
+          <input data-qn="${i}" value="${esc(r.name)}" placeholder="Nombre del recibo" maxlength="50" autocomplete="off" class="grow"></div>
+        ${r.custom ? catSel(r, i) : ''}
+        <div class="row" style="margin-top:6px"><input data-qa="${i}" type="text" inputmode="decimal" autocomplete="off" value="${esc(r.amount)}" placeholder="${r.variable ? '≈ € (opcional)' : '€ al mes'}" class="grow">
+          <input data-qd="${i}" type="text" inputmode="numeric" autocomplete="off" value="${r.day}" style="width:64px;text-align:center" placeholder="Día">
+          <button class="small" data-qv="${i}">${r.variable ? '〰️ Variable' : '📌 Fijo'}</button></div></div>`).join('') || '<div class="muted" style="padding:8px">Ya tenéis los típicos: añade otro abajo.</div>';
+      sh.querySelectorAll('[data-qon]').forEach(x => x.onchange = () => { rows[+x.dataset.qon].on = x.checked; x.closest('.qbrow').classList.toggle('off', !x.checked); });
+      sh.querySelectorAll('[data-qn]').forEach(x => x.oninput = () => { rows[+x.dataset.qn].name = x.value; });
+      sh.querySelectorAll('[data-qa]').forEach(x => x.oninput = () => { rows[+x.dataset.qa].amount = x.value; });
+      sh.querySelectorAll('[data-qd]').forEach(x => x.oninput = () => { rows[+x.dataset.qd].day = x.value; });
+      sh.querySelectorAll('[data-qc]').forEach(x => x.onchange = () => { rows[+x.dataset.qc].category = x.value; draw(); });
+      sh.querySelectorAll('[data-qv]').forEach(x => x.onclick = () => { const r = rows[+x.dataset.qv]; r.variable = !r.variable; draw(); });
     };
+    sh.querySelectorAll('[data-acc]').forEach(x => x.onclick = () => { account = x.dataset.acc; draw(); });
+    $('#qadd').onclick = () => {
+      rows.push({ on: true, custom: true, category: S.get('c-otros') ? 'c-otros' : (App.categories()[0] || {}).id, name: '', variable: false, day: 1, amount: '' });
+      draw();
+      const ins = sh.querySelectorAll('[data-qn]'); if (ins.length) ins[ins.length - 1].focus();
+    };
+    $('#cancel').onclick = App.closeSheet;
+    $('#ok').onclick = () => {
+      const sel = rows.filter(r => r.on);
+      if (!sel.length) { App.toast('No hay ningún recibo marcado'); return; }
+      for (const r of sel) {
+        const amt = App.num(r.amount) || 0, day = Math.round(App.num(r.day));
+        if (!r.name.trim()) { App.toast('Falta el nombre de un recibo'); return; }
+        if (!r.variable && !(amt > 0)) { App.toast(`Pon el importe de «${r.name}» o márcalo como variable`); return; }
+        if (!(day >= 1 && day <= 28)) { App.toast(`El día de «${r.name}» tiene que ser del 1 al 28`); return; }
+        r._amt = amt; r._day = day;
+      }
+      const cur = App.monthOf(App.today()), now = Date.now();
+      S.putMany(sel.map((r, i) => ({ kind: 'bill', data: { id: 'bill' + App.uid(), name: r.name.trim(), emoji: catOf(r.category).emoji, category: r.category, amount: r2(r._amt),
+        variable: r.variable, day: r._day, account, active: true, from: cur, order: now + i } })));
+      App.closeSheet(); App.toast(`🧾 ${sel.length} recibo${sel.length === 1 ? '' : 's'} creado${sel.length === 1 ? '' : 's'}`);
+    };
+    draw();
   }
   // Un recibo en un mes concreto: confirmar importe, saltar o deshacer.
   function openBillMonth(b, m) {
