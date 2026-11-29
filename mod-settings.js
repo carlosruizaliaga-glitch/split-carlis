@@ -6,8 +6,8 @@
   const COLORS = ['#3b5bdb', '#c2255c', '#d9822b', '#2e8b57', '#1f7a8c', '#7048e8', '#c9a227', '#e03131', '#5c5f66', '#8d6e63'];
   const putSettings = patch => S.put('settings', Object.assign({}, S.get('settings') || App.D.settings, patch));
 
-  const TITLES = { people: 'Personas', groups: 'Grupos y categorías', money: 'Monedas', stores: 'Supermercados', menu: 'Menú y raciones',
-    look: 'Apariencia', sync: 'Sincronización', data: 'Copia de seguridad' };
+  const TITLES = { people: 'Personas', groups: 'Supercategorías y categorías', money: 'Monedas', stores: 'Supermercados', menu: 'Menú y raciones',
+    look: 'Apariencia', sync: 'Sincronización y sesión', data: 'Copias y datos', rules: 'Reglas del banco' };
   const THEME_NAMES = { auto: 'Automático', light: 'Claro', dark: 'Oscuro' };
   const SIZE_NAMES = { s: 'Pequeña', m: 'Normal', l: 'Grande' };
 
@@ -23,7 +23,7 @@
     view.querySelectorAll('[data-sub]').forEach(b => b.onclick = () => App.go('settings', b.dataset.sub));
     view.querySelectorAll('[data-me]').forEach(b => b.onclick = () => { S.setMe(b.dataset.me); App.render(); });
     view.querySelectorAll('[data-link]').forEach(b => b.onclick = () => { const [m, s] = b.dataset.link.split('/'); App.go(m, s); });
-    if (sub !== 'hub') P[sub].bind(view, $, on);
+    if (sub !== 'hub') P[sub].bind(view, $, on); else bindHub(view);
   }
 
   function hubHtml() {
@@ -32,34 +32,71 @@
     const acc = window.Look.ACCENTS.find(a => a[0] === look.accent) || window.Look.ACCENTS[0];
     const stt = S.status(), pend = S.pending();
     const syncTxt = pend ? `${pend} cambios sin subir` : stt === 'offline' ? 'Sin conexión' : stt === 'error' ? 'Error al sincronizar' : 'Al día';
-    const item = (key, ic, title, subtitle) => `<button class="mrow" data-sub="${key}"><span class="mic">${ic}</span><span class="grow"><b>${title}</b><em>${subtitle}</em></span><span class="chev">›</span></button>`;
-    return `<h2>En este móvil eres</h2><div class="seg">${ps.map(p => `<button data-me="${p.id}" class="${p.id === me ? 'on' : ''}">${esc(p.name)}</button>`).join('')}</div>
-      <h2>Dinero</h2><div class="mlist">
-        ${item('people', '👥', 'Personas', ps.map(p => esc(p.name)).join(' y '))}
-        ${item('groups', '🗂️', 'Grupos y categorías', `${App.groups().length} grupos · ${App.categories().length} categorías`)}
-        ${item('money', '💱', 'Monedas', `${Object.keys(App.rates()).length} monedas con su cambio a euros`)}
-        <button class="mrow" data-link="budget/bills"><span class="mic">🧾</span><span class="grow"><b>Recibos fijos</b><em>${S.list('bill').length} recibos · alquiler, luz, agua…</em></span><span class="chev">›</span></button>
-        <button class="mrow" data-link="common"><span class="mic">🏦</span><span class="grow"><b>Cuenta común</b><em>Saldo y aportaciones de cada uno</em></span><span class="chev">›</span></button>
-      </div>
-      <h2>Comida y compra</h2><div class="mlist">
-        ${item('stores', '🛒', 'Supermercados', `${App.stores().length} súpers${habitual ? ' · habitual ' + esc(habitual.name) : ''}`)}
-        ${item('menu', '🍽️', 'Menú y raciones', `${App.enabledMeals().length} comidas al día · ${App.defaultServings()} personas`)}
-        <button class="mrow" data-link="shop/prices"><span class="mic">🥫</span><span class="grow"><b>Productos</b><em>${App.products().length} productos · precios, envase y nutrición</em></span><span class="chev">›</span></button>
-        <button class="mrow" data-link="shop/pantry"><span class="mic">🏠</span><span class="grow"><b>Despensa</b><em>${App.stocks().length} productos en casa</em></span><span class="chev">›</span></button>
-        ${item('essentials', '🧂', 'Esenciales', `${App.products().filter(p => p.essential).length} productos · cada cuánto se reponen`)}
-        ${item('sections', '🏷️', 'Secciones del súper', `${App.sections().length} secciones · orden de la lista`)}
-        ${item('shoptpl', '📋', 'Plantillas de la lista', `${App.shopTemplates().length} plantillas`)}
-        ${item('menutpl', '📅', 'Plantillas del menú', `${App.menuTemplates().length} plantillas de semana`)}
-      </div>
-      <h2>La app</h2><div class="mlist">
-        ${item('look', '🎨', 'Apariencia', `${THEME_NAMES[look.theme] || 'Automático'} · ${esc(acc[1])} · letra ${(SIZE_NAMES[look.size] || 'Normal').toLowerCase()}`)}
-        ${item('services', '🔌', 'Servicios y ubicación', App.settings().location ? `📍 ${esc(App.settings().location.name)} · tiempo, luz, festivos, gasolineras…` : 'Ciudad para el tiempo, festivos y gasolineras')}
-        ${item('reminders', '🔔', 'Recordatorios', App.auto && App.auto.remCfg().on ? `Activados · a partir de las ${App.auto.remCfg().hour}:00` : 'Avisos de tareas pendientes y resumen semanal')}
-        ${item('sync', '🔄', 'Sincronización', `${syncTxt} · actualizar la app y sesión`)}
-        ${item('data', '💾', 'Copia de seguridad', 'Exportar, Excel e importar')}
-        ${item('backups', '🗂️', 'Copias automáticas', 'Una por semana en este móvil (las 6 últimas)')}
-      </div>
+    const K = App.cuentas, c = K ? K.cfg() : {}, eu = v => App.euros(v || 0);
+    const nb = Object.values(c.budget || {}).filter(v => v > 0).length, gb = Object.values(c.gbudget || {}).filter(v => v > 0).length;
+    const ctb = ps.map(p => (c.contrib || {})[p.id] ? `${esc(p.name)} ${eu(c.contrib[p.id])}` : '').filter(Boolean).join(' · ');
+    const incs = App.incCategories().length, supers = App.groups().filter(g => !g.archived).length;
+    // [tipo, clave, icono, título, subtítulo, palabras para buscar]
+    const row = (attr, ic, title, subtitle, kw) => `<button class="mrow" ${attr} data-kw="${esc((title + ' ' + subtitle + ' ' + (kw || '')).toLowerCase())}"><span class="mic">${ic}</span><span class="grow"><b>${title}</b><em>${subtitle}</em></span><span class="chev">›</span></button>`;
+    const item = (key, ic, title, subtitle, kw) => row(`data-sub="${key}"`, ic, title, subtitle, kw);
+    const link = (to, ic, title, subtitle, kw) => row(`data-link="${to}"`, ic, title, subtitle, kw);
+    const act = (id, ic, title, subtitle, kw) => row(`data-act="${id}"`, ic, title, subtitle, kw);
+    const sec = (title, rows) => `<div class="hsec"><h2>${title}</h2><div class="mlist">${rows.join('')}</div></div>`;
+    return `<input id="hubQ" type="search" placeholder="🔍 Buscar un ajuste…" autocomplete="off" style="margin:4px 0 2px">
+      <div class="hsec"><h2>En este móvil eres</h2><div class="seg">${ps.map(p => `<button data-me="${p.id}" class="${p.id === me ? 'on' : ''}">${esc(p.name)}</button>`).join('')}</div></div>
+      ${sec('Personas y gastos', [
+        item('people', '👥', 'Personas', ps.map(p => esc(p.name)).join(' y '), 'nombre color avatar'),
+        item('groups', '🗂️', 'Supercategorías y categorías', `${supers} supercategorías · ${App.categories().length} de gastos · ${incs} de ingresos`, 'grupos viajes casa ocio ingresos nómina'),
+        item('money', '💱', 'Monedas', `${Object.keys(App.rates()).length} monedas con su cambio a euros`, 'divisa tipo de cambio libras dólares'),
+      ])}
+      ${K ? sec('Casa y cuenta común', [
+        act('budget', '🎯', 'Presupuesto de casa', nb || gb ? `${nb} categorías${gb ? ` · ${gb} supercategorías` : ''} con límite al mes` : 'Sin presupuesto · cuánto gastar al mes', 'límite mensual'),
+        act('common', '🏦', 'Cuenta común', `${c.startDate ? `Desde el ${esc(App.fmtDate(c.startDate))}` : 'Saldo inicial'}${ctb ? ' · ' + ctb : ' · aportaciones'}`, 'saldo aportación día banco'),
+        link('budget/bills', '🧾', 'Recibos fijos', `${S.list('bill').length} recibos · alquiler, luz, agua…`, 'gastos fijos mensuales'),
+        item('rules', '🧠', 'Reglas del banco', `${(c.rules || []).length} comercios aprendidos al importar`, 'importar extracto ing categoría automática'),
+        act('import', '📥', 'Importar extracto del banco', 'Excel o CSV de la cuenta común', 'ing xls csv'),
+      ]) : ''}
+      ${sec('Mi parte personal', [
+        link('personal/summary', '🔒', 'Personal', 'Solo tú la ves · PIN, huella, presupuesto e importación', 'pin huella privado cifrado'),
+      ])}
+      ${sec('Comida y compra', [
+        item('menu', '🍽️', 'Menú y raciones', `${App.enabledMeals().length} comidas al día · ${App.defaultServings()} personas`, 'comidas cena desayuno'),
+        item('stores', '🛒', 'Supermercados', `${App.stores().length} súpers${habitual ? ' · habitual ' + esc(habitual.name) : ''}`, 'tiendas mercadona'),
+        link('shop/prices', '🥫', 'Productos', `${App.products().length} productos · precios, envase y nutrición`),
+        link('shop/pantry', '🏠', 'Despensa', `${App.stocks().length} productos en casa`),
+        item('essentials', '🧂', 'Esenciales', `${App.products().filter(p => p.essential).length} productos · cada cuánto se reponen`),
+        item('sections', '🏷️', 'Secciones del súper', `${App.sections().length} secciones · orden de la lista`),
+        item('shoptpl', '📋', 'Plantillas de la lista', `${App.shopTemplates().length} plantillas`),
+        item('menutpl', '📅', 'Plantillas del menú', `${App.menuTemplates().length} plantillas de semana`),
+      ])}
+      ${sec('La app', [
+        item('look', '🎨', 'Apariencia', `${THEME_NAMES[look.theme] || 'Automático'} · ${esc(acc[1])} · letra ${(SIZE_NAMES[look.size] || 'Normal').toLowerCase()}`, 'tema oscuro claro color letra'),
+        item('services', '🔌', 'Servicios y ubicación', App.settings().location ? `📍 ${esc(App.settings().location.name)} · tiempo, luz, festivos, gasolineras…` : 'Ciudad para el tiempo, festivos y gasolineras', 'tiempo luz festivos gasolina'),
+        item('reminders', '🔔', 'Recordatorios', App.auto && App.auto.remCfg().on ? `Activados · a partir de las ${App.auto.remCfg().hour}:00` : 'Avisos de tareas pendientes y resumen semanal', 'notificaciones avisos'),
+        item('sync', '🔄', 'Sincronización y sesión', `${syncTxt} · actualizar la app y cerrar sesión`, 'nube actualizar'),
+        item('data', '💾', 'Copias y datos', 'Copia semanal en el móvil · exportar, Excel e importar', 'backup copia de seguridad restaurar csv json'),
+      ])}
+      <div class="card empty" id="hubNone" style="display:none">Ningún ajuste coincide.</div>
       <div class="muted center" style="margin-top:18px">Split Carlis · con la supervisión de Monchi y Hierba 🐱🐈‍⬛</div>`;
+  }
+  function bindHub(view) {
+    const K = App.cuentas;
+    view.querySelectorAll('[data-act]').forEach(b => b.onclick = () => {
+      const a = b.dataset.act;
+      if (a === 'budget') K.openBudgetEditor(); else if (a === 'common') K.openCommonSetup(); else if (a === 'import') K.openImport('common');
+    });
+    const q = view.querySelector('#hubQ');
+    const norm = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    q.oninput = () => {
+      const w = norm(q.value.trim()).split(/\s+/).filter(Boolean); let any = 0;
+      view.querySelectorAll('.hsec').forEach(sc => {
+        let n = 0;
+        sc.querySelectorAll('.mrow').forEach(r => { const ok = w.every(x => norm(r.dataset.kw).includes(x)); r.style.display = ok ? '' : 'none'; n += ok; });
+        const hasRows = sc.querySelector('.mrow');
+        sc.style.display = !w.length || (hasRows && n) ? '' : 'none'; any += hasRows ? n : 0;
+      });
+      view.querySelector('#hubNone').style.display = w.length && !any ? '' : 'none';
+    };
   }
 
   const PAGES = {
@@ -96,16 +133,25 @@
       }
     },
     groups: {
-      html: () => `<h2>Grupos de gastos</h2><div class="card list">${App.groups().map(g => `<div class="item tap" data-group="${g.id}"><div class="emoji">${esc(g.emoji)}</div><div class="grow">${esc(g.name)}${g.archived ? ' <span class="muted">(archivado)</span>' : ''}</div>›</div>`).join('')}</div>
-        <button class="block small ghost" id="addGroup">＋ Añadir grupo (p. ej. un viaje)</button>
-        <h2>Categorías</h2><div class="muted" style="margin:0 4px 6px">Al apuntar un gasto salen primero las más usadas y después las demás en este orden.</div>
-        <div class="card list">${App.categories().map((c, i, all) => `<div class="item"><div class="emoji">${esc(c.emoji)}</div><div class="grow tap" data-cat="${c.id}">${esc(c.name)}<div class="muted">${c.group ? esc(App.group(c.group).name) : 'Todos los grupos'}${App.catUsage()[c.id] ? ` · ${App.catUsage()[c.id]} uso${App.catUsage()[c.id] === 1 ? '' : 's'}` : ''}</div></div>
-          <button class="qbtn" data-cmv="${i}|-1" ${i === 0 ? 'disabled' : ''} aria-label="Subir">↑</button><button class="qbtn" data-cmv="${i}|1" ${i === all.length - 1 ? 'disabled' : ''} aria-label="Bajar">↓</button></div>`).join('')}</div>
-        <button class="block small" id="sortCats">📊 Ordenar por uso (las más usadas arriba)</button>
-        <button class="block small ghost" id="addCat">＋ Añadir categoría</button>
-        <h2>Categorías de ingresos</h2><div class="muted" style="margin:0 4px 6px">Para clasificar lo que entra (nómina, devoluciones, aportaciones…).</div>
-        <div class="card list">${App.incCategories().map(c => `<div class="item tap" data-icat="${c.id}"><div class="emoji">${esc(c.emoji)}</div><div class="grow">${esc(c.name)}</div>›</div>`).join('') || '<div class="muted" style="padding:8px">Se crean al abrir Dinero.</div>'}</div>
-        <button class="block small ghost" id="addICat">＋ Añadir categoría de ingresos</button>`,
+      html: () => {
+        const cats = App.categories(), use = App.catUsage(), gs = App.groups();
+        const cRow = c => {
+          const sib = cats.filter(x => (x.group || '') === (c.group || '')), j = sib.indexOf(c);
+          return `<div class="item"><div class="emoji">${esc(c.emoji)}</div><div class="grow tap" data-cat="${c.id}">${esc(c.name)}${use[c.id] ? `<div class="muted">${use[c.id]} uso${use[c.id] === 1 ? '' : 's'}</div>` : ''}</div>
+            <button class="qbtn" data-cmv="${c.id}|-1" ${j === 0 ? 'disabled' : ''} aria-label="Subir">↑</button><button class="qbtn" data-cmv="${c.id}|1" ${j === sib.length - 1 ? 'disabled' : ''} aria-label="Bajar">↓</button></div>`;
+        };
+        const block = (g, list) => `<div class="card list"><div class="item${g ? ' tap" data-group="' + g.id : ''}" style="border-bottom:1px solid var(--line)"><div class="emoji">${g ? esc(g.emoji) : '📦'}</div>
+            <div class="grow"><b>${g ? esc(g.name) : 'Sin supercategoría'}</b>${g && g.archived ? ' <span class="muted">(archivada)</span>' : ''}<div class="muted">${list.length} categoría${list.length === 1 ? '' : 's'}${g ? ' · toca para editar' : ' · cuentan en «Otros»'}</div></div>${g ? '›' : ''}</div>
+          ${list.map(cRow).join('') || '<div class="muted" style="padding:8px">Sin categorías: al editar una categoría elige esta supercategoría.</div>'}</div>`;
+        const none = cats.filter(c => !c.group || !S.get(c.group));
+        return `<div class="muted" style="margin:4px 4px 0">Cada categoría va dentro de una supercategoría (Casa, Ocio, Viajes…). Se usan en Split, en la cuenta común y en tu parte personal: gráficas, filtros y presupuesto.</div>
+          ${gs.map(g => block(g, cats.filter(c => c.group === g.id))).join('')}${none.length ? block(null, none) : ''}
+          <div class="btnrow"><button class="small ghost" id="addGroup">＋ Supercategoría</button><button class="small ghost" id="addCat">＋ Categoría</button></div>
+          <button class="block small" id="sortCats">📊 Ordenar por uso (las más usadas arriba)</button>
+          <h2>Categorías de ingresos</h2><div class="muted" style="margin:0 4px 6px">Para clasificar lo que entra (nómina, devoluciones, aportaciones…).</div>
+          <div class="card list">${App.incCategories().map(c => `<div class="item tap" data-icat="${c.id}"><div class="emoji">${esc(c.emoji)}</div><div class="grow">${esc(c.name)}</div>›</div>`).join('') || '<div class="muted" style="padding:8px">Se crean al abrir Dinero.</div>'}</div>
+          <button class="block small ghost" id="addICat">＋ Añadir categoría de ingresos</button>`;
+      },
       bind(view, $, on) {
         view.querySelectorAll('[data-group]').forEach(el => el.onclick = () => openGroupForm(S.get(el.dataset.group)));
         on('#addGroup', () => openGroupForm());
@@ -115,9 +161,12 @@
         on('#addICat', () => openCategoryForm(null, true));
         const cats = App.categories();
         const saveOrder = arr => S.putMany(arr.map((c, k) => ({ kind: 'category', data: Object.assign({}, c, { order: k }) })));
+        // Sube o baja dentro de su supercategoría (cambia el sitio con la vecina del mismo grupo).
         view.querySelectorAll('[data-cmv]').forEach(b => b.onclick = () => {
-          const [i, d] = b.dataset.cmv.split('|').map(Number);
-          const arr = cats.slice(); const [x] = arr.splice(i, 1); arr.splice(i + d, 0, x); saveOrder(arr);
+          const [id, d] = b.dataset.cmv.split('|'), arr = cats.slice(), i = arr.findIndex(c => c.id === id), g = arr[i].group || '';
+          let j = i + +d; while (j >= 0 && j < arr.length && (arr[j].group || '') !== g) j += +d;
+          if (j < 0 || j >= arr.length) return;
+          [arr[i], arr[j]] = [arr[j], arr[i]]; saveOrder(arr);
         });
         on('#sortCats', () => {
           // Uso de todo el historial (no solo los últimos meses).
@@ -125,6 +174,35 @@
           const old = cats.slice();
           saveOrder(cats.slice().sort((a, b) => (n[b.id] || 0) - (n[a.id] || 0) || App.byOrder(a, b)));
           App.toast('Categorías ordenadas por uso', { undo: () => saveOrder(old) });
+        });
+      }
+    },
+    rules: {
+      html() {
+        const K = App.cuentas, rules = K ? (K.cfg().rules || []) : [];
+        const ord = rules.map((r, i) => [r, i]).sort((a, b) => (a[0].k || "").localeCompare(b[0].k || ""));
+        return `<div class="muted" style="margin:4px 4px 0">Al importar el extracto de la cuenta común, la app recuerda la categoría que eliges para cada comercio y la pone sola la próxima vez. Aquí puedes cambiarlas o borrarlas.</div>
+          ${rules.length ? `<input id="rq" type="search" placeholder="🔍 Buscar comercio…" autocomplete="off" style="margin-top:8px">` : ''}
+          <div class="card list" id="rlist">${ord.map(([r, i]) => {
+            const cat = r.cat === '__move' ? { emoji: '🔁', name: 'Movimiento entre cuentas' } : App.category(r.cat), who = r.person ? App.person(r.person) : null;
+            return `<div class="item tap" data-rule="${i}" data-rk="${esc((r.k || "").toLowerCase())}"><div class="emoji">${esc(cat.emoji)}</div><div class="grow"><b class="ellipsis" style="display:block">${esc(r.k)}</b>
+              <div class="muted">${r.type === 'in' ? 'Entrada' : 'Gasto'} · ${esc(cat.name)}${who ? ' · ' + esc(who.name) : ''}</div></div>›</div>`;
+          }).join('') || '<div class="muted" style="padding:8px">Aún no hay reglas: se aprenden al importar.</div>'}</div>
+          <div class="muted" style="margin:0 4px">Las reglas de tu parte personal no salen aquí: se guardan cifradas con tu PIN.</div>`;
+      },
+      bind(view, $, on) {
+        const K = App.cuentas;
+        if ($('#rq')) $('#rq').oninput = () => { const q = $('#rq').value.trim().toLowerCase(); view.querySelectorAll('[data-rule]').forEach(el => el.style.display = el.dataset.rk.includes(q) ? '' : 'none'); };
+        view.querySelectorAll('[data-rule]').forEach(el => el.onclick = () => {
+          const rules = (K.cfg().rules || []).slice(), i = +el.dataset.rule, r = Object.assign({}, rules[i]);
+          const opts = (r.type === 'in' ? App.incCategories() : App.categories()).map(c => `<option value="${c.id}" ${c.id === r.cat ? 'selected' : ''}>${esc(c.emoji)} ${esc(c.name)}</option>`).join('');
+          const m = App.sheet(`<h3>🧠 ${esc(r.k)}</h3><div class="muted">${r.type === 'in' ? 'Entrada' : 'Gasto'} al importar</div>
+            <label>Categoría</label><select id="rc"><option value="__move" ${r.cat === '__move' ? 'selected' : ''}>🔁 Movimiento entre cuentas</option>${opts}</select>
+            <label>Persona</label><select id="rp"><option value="">—</option>${App.people().map(p => `<option value="${p.id}" ${p.id === r.person ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+            <div class="actions"><button class="danger" id="del">Borrar</button><button id="cancel">Cancelar</button><button class="primary" id="ok">Guardar</button></div>`);
+          m.querySelector('#cancel').onclick = App.closeSheet;
+          m.querySelector('#ok').onclick = () => { rules[i] = Object.assign(r, { cat: m.querySelector('#rc').value, person: m.querySelector('#rp').value || undefined }); K.putCfg({ rules }); App.closeSheet(); App.toast('Regla guardada'); };
+          m.querySelector('#del').onclick = () => { const old = K.cfg().rules || []; rules.splice(i, 1); K.putCfg({ rules }); App.closeSheet(); App.toast('Regla borrada', { undo: () => K.putCfg({ rules: old }) }); };
         });
       }
     },
@@ -214,8 +292,10 @@
       }
     },
     data: {
-      html: () => `<div class="card"><div class="muted">Los datos están en la nube y en cada móvil. Aun así, puedes guardar una copia.</div>
-        <button class="block" id="exp" style="margin-top:10px">📤 Exportar copia (JSON)</button>
+      html: () => `<div class="card"><div class="muted">Los datos están en la nube y en cada móvil. Además, cada semana se guarda sola una copia en este móvil.</div>
+        <button class="block" data-sub="backups" style="margin-top:10px">🗂️ Copias automáticas de este móvil ›</button></div>
+        <h2>Exportar e importar</h2><div class="card">
+        <button class="block" id="exp">📤 Exportar copia (JSON)</button>
         <button class="block" id="csv" style="margin-top:8px">📊 Exportar gastos a CSV (Excel)</button>
         <button class="block" id="imp" style="margin-top:8px">📥 Importar copia</button>
         <input type="file" id="file" accept="application/json,.json" style="display:none"></div>`,
@@ -302,11 +382,11 @@
   function openGroupForm(g) {
     const isNew = !g;
     g = g ? Object.assign({}, g) : { id: 'g-' + App.uid(), name: '', emoji: '🧳', order: App.groups().length + 1 };
-    const m = App.sheet(`<h3>${isNew ? 'Nuevo grupo' : 'Editar grupo'}</h3>
-      <div class="muted">Por ejemplo "Viaje Japón 2026" para ver lo que cuesta cada viaje.</div>
+    const m = App.sheet(`<h3>${isNew ? 'Nueva supercategoría' : 'Editar supercategoría'}</h3>
+      <div class="muted">Agrupa categorías (Casa, Ocio…) o un viaje concreto, p. ej. «Viaje Japón 2026», para ver lo que cuesta.</div>
       <div class="row"><div style="width:80px"><label>Emoji</label><input id="em" value="${esc(g.emoji)}" maxlength="8" class="center"></div>
       <div class="grow"><label>Nombre</label><input id="nm" value="${esc(g.name)}" maxlength="30" autocomplete="off"></div></div>
-      ${isNew ? '' : `<label class="row check-line"><input type="checkbox" id="arch" ${g.archived ? 'checked' : ''}> Archivado (no aparece al añadir gastos)</label>`}
+      ${isNew ? '' : `<label class="row check-line"><input type="checkbox" id="arch" ${g.archived ? 'checked' : ''}> Archivada (no aparece al añadir gastos)</label>`}
       <div class="actions">${isNew ? '' : '<button class="danger" id="del">Eliminar</button>'}<button id="cancel">Cancelar</button><button class="primary" id="ok">Guardar</button></div>`);
     m.querySelector('#cancel').onclick = App.closeSheet;
     m.querySelector('#ok').onclick = () => {
@@ -318,9 +398,9 @@
     };
     const del = m.querySelector('#del');
     if (del) del.onclick = async () => {
-      if (App.expenses().some(e => e.group === g.id)) { App.notify('Este grupo tiene gastos. Puedes archivarlo en lugar de eliminarlo.'); return; }
-      if (!await App.confirmDelete('¿Eliminar el grupo ' + g.name + '?')) return;
-      App.closeSheet(); App.removeWithUndo('group', g, 'Grupo eliminado');
+      if (App.expenses().some(e => e.group === g.id)) { App.notify('Tiene gastos. Puedes archivarla en lugar de eliminarla.'); return; }
+      if (!await App.confirmDelete('¿Eliminar la supercategoría ' + g.name + '? Sus categorías quedarán sin supercategoría.')) return;
+      App.closeSheet(); App.removeWithUndo('group', g, 'Supercategoría eliminada');
     };
   }
 
@@ -331,7 +411,7 @@
     const m = App.sheet(`<h3>${isNew ? 'Nueva categoría' : 'Editar categoría'}</h3>
       <div class="row"><div style="width:80px"><label>Emoji</label><input id="em" value="${esc(c.emoji)}" maxlength="8" class="center"></div>
       <div class="grow"><label>Nombre</label><input id="nm" value="${esc(c.name)}" maxlength="30" autocomplete="off"></div></div>
-      <div style="${inc ? 'display:none' : ''}"><label>Supercategoría (grupo)</label><select id="gr"><option value="">Todos los grupos</option>
+      <div style="${inc ? 'display:none' : ''}"><label>Supercategoría (grupo)</label><select id="gr"><option value="">Sin supercategoría</option>
         ${App.groups().map(g => `<option value="${g.id}" ${g.id === c.group ? 'selected' : ''}>${esc(g.emoji)} ${esc(g.name)}</option>`).join('')}</select></div>
       <div class="actions">${isNew ? '' : '<button class="danger" id="del">Eliminar</button>'}<button id="cancel">Cancelar</button><button class="primary" id="ok">Guardar</button></div>`);
     m.querySelector('#cancel').onclick = App.closeSheet;
@@ -343,8 +423,8 @@
     };
     const del = m.querySelector('#del');
     if (del) del.onclick = async () => {
-      const n = App.expenses().filter(e => e.category === c.id).length;
-      if (!await App.confirmDelete(n ? `Hay ${n} gasto(s) con esta categoría; quedarán como "Sin categoría". ¿Eliminar ${c.name}?` : `¿Eliminar la categoría ${c.name}?`)) return;
+      const n = App.expenses().filter(e => e.category === c.id).length + S.list('txn').filter(t => t.category === c.id).length;
+      if (!await App.confirmDelete(n ? `Hay ${n} movimiento(s) con esta categoría; quedarán como "Sin categoría". ¿Eliminar ${c.name}?` : `¿Eliminar la categoría ${c.name}?`)) return;
       App.closeSheet(); App.removeWithUndo('category', c, 'Categoría eliminada');
     };
   }

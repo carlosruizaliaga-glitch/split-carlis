@@ -2007,5 +2007,5 @@
   App.bankCsv = { parseBankCsv, classify, merchantKey, rowId, importText: (acc, text) => { openImport(acc); const sh = document.querySelector('.sheet:last-of-type') || document.querySelector('.sheet'); review(sh, acc, parseBankCsv(text)); } };
 
   App.explore = { movesTab, bindMoves, filterBar, bindFilterBar, fState, fRange, fApply, scopeMovs, drill, groupRows, hbarsHtml, barsSvg, stackSvg, legend, bindTips, gInfo, gColor, supers, gOf };
-  App.cuentas = { homeCard, bindHome, runAuto, openTxn, openBill, openBillMonth, commonBalance, spentByCat, cfg };
+  App.cuentas = { homeCard, bindHome, runAuto, openTxn, openBill, openBillMonth, commonBalance, spentByCat, cfg, putCfg, openBudgetEditor, openCommonSetup, openImport };
 })();
