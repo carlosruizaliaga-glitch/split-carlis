@@ -156,9 +156,10 @@
     // Recibos de la común que cobran en la cuenta de una persona (b.via): el gasto va con una aportación
     // de esa persona por lo mismo («via-<id del gasto>»). Se mantienen a la par solos (crear, editar, borrar).
     const want = {};
-    txns().filter(t => t.type === 'out' && t.bill).forEach(t => {
-      const b = S.get(t.bill); if (!b || !b.via || !S.get(b.via)) return;
-      want['via-' + t.id] = { id: 'via-' + t.id, date: t.date, amount: t.amount, type: 'in', person: b.via, description: `Paga ${b.name} desde su cuenta`, viaOf: t.id, createdAt: t.createdAt || Date.now() };
+    txns().filter(t => t.type === 'out' && (t.bill || t.viaPerson)).forEach(t => {
+      const b = t.bill && S.get(t.bill), who = t.viaPerson || (b && b.via);
+      if (!who || !S.get(who)) return;
+      want['via-' + t.id] = { id: 'via-' + t.id, date: t.date, amount: t.amount, type: 'in', person: who, description: `Paga ${b ? b.name : t.description || 'un gasto'} desde su cuenta`, viaOf: t.id, createdAt: t.createdAt || Date.now() };
     });
     Object.values(want).forEach(w => {
       const cur = S.get(w.id);
@@ -741,7 +742,7 @@
   const V = { key: null, pid: null, cache: {}, busy: false, lockT: null };
   const metaId = pid => `vm-${pid}`;
   const myVault = pid => S.list('vault').filter(v => v.owner === pid && v.id !== metaId(pid));
-  function lock() { V.key = null; V.pid = null; V.cache = {}; if (App.nav.mod === 'personal') App.render(); }
+  function lock() { bioTried = false; V.key = null; V.pid = null; V.cache = {}; if (App.nav.mod === 'personal') App.render(); }
   // Se bloquea solo al dejar la app en segundo plano más de 3 minutos.
   document.addEventListener('visibilitychange', () => {
     clearTimeout(V.lockT);
@@ -771,7 +772,86 @@
   const pMovs = () => Object.entries(V.cache).filter(([, v]) => v.data.t === 'mov').map(([id, v]) => Object.assign({ id }, v.data));
   const pCfg = () => (V.cache[`vc-${V.pid}`] || { data: { t: 'cfg', budget: {} } }).data;
 
+  // Abrir con huella (WebAuthn). Modo «prf»: la huella da un secreto que descifra el PIN guardado en este móvil
+  // (sin la huella no se puede leer). Modo «gate» (móviles sin PRF): la clave queda en el móvil y la huella abre la puerta.
+  // Solo en este móvil (localStorage + IndexedDB): no se sincroniza nada.
+  const PRF_SALT = te.encode('split-carlis-personal-prf-v1');
+  const bioId = pid => 'sc-bio-' + pid;
+  const bioGet = pid => { try { return JSON.parse(localStorage.getItem(bioId(pid)) || 'null'); } catch (e) { return null; } };
+  const bioDel = pid => { try { localStorage.removeItem(bioId(pid)); } catch (e) { /* nada */ } idb('delete', bioId(pid)).catch(() => {}); };
+  function idb(op, k, v) {
+    return new Promise((ok, ko) => {
+      const rq = indexedDB.open('sc-bio', 1);
+      rq.onupgradeneeded = () => rq.result.createObjectStore('k');
+      rq.onerror = () => ko(rq.error);
+      rq.onsuccess = () => {
+        const tx = rq.result.transaction('k', op === 'get' ? 'readonly' : 'readwrite'), st = tx.objectStore('k');
+        const r = op === 'get' ? st.get(k) : op === 'put' ? st.put(v, k) : st.delete(k);
+        r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error);
+      };
+    });
+  }
+  const bioCan = async () => { try { return !!(window.PublicKeyCredential && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()); } catch (e) { return false; } };
+  async function bioAssert(credId, prf) {
+    const a = await navigator.credentials.get({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), allowCredentials: [{ type: 'public-key', id: unb64(credId), transports: ['internal'] }],
+      userVerification: 'required', timeout: 60000, extensions: prf ? { prf: { eval: { first: PRF_SALT } } } : undefined } });
+    const r = a.getClientExtensionResults() || {};
+    return r.prf && r.prf.results && r.prf.results.first;
+  }
+  async function bioEnroll(pin) {
+    const me = S.me(), p = App.person(me) || { name: 'Yo' };
+    const cred = await navigator.credentials.create({ publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)), rp: { name: 'Split Carlis' },
+      user: { id: crypto.getRandomValues(new Uint8Array(16)), name: `${p.name} · personal`, displayName: `${p.name} · parte personal` },
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
+      timeout: 60000, extensions: { prf: { eval: { first: PRF_SALT } } } } });
+    const credId = b64(cred.rawId), ext = cred.getClientExtensionResults() || {};
+    let out = ext.prf && ext.prf.results && ext.prf.results.first, mode = 'prf', wrap;
+    if (!out && ext.prf && ext.prf.enabled) { try { out = await bioAssert(credId, true); } catch (e) { out = null; } }
+    if (out) wrap = await crypto.subtle.importKey('raw', out, 'AES-GCM', false, ['encrypt', 'decrypt']);
+    else { mode = 'gate'; wrap = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']); await idb('put', bioId(me), wrap); }
+    localStorage.setItem(bioId(me), JSON.stringify({ mode, credId, sealed: await seal(wrap, { pin }) }));
+    return mode;
+  }
+  async function bioPin(pid) {
+    const bio = bioGet(pid); if (!bio) return null;
+    let wrap;
+    if (bio.mode === 'prf') { const out = await bioAssert(bio.credId, true); if (!out) throw new Error('sin prf'); wrap = await crypto.subtle.importKey('raw', out, 'AES-GCM', false, ['encrypt', 'decrypt']); }
+    else { await bioAssert(bio.credId, false); wrap = await idb('get', bioId(pid)); if (!wrap) throw new Error('sin clave'); }
+    return (await unseal(wrap, bio.sealed)).pin;
+  }
+  async function openWithPin(pin) {
+    const me = S.me(), meta = S.get(metaId(me));
+    const key = await deriveKey(pin, unb64(meta.salt), meta.iter);
+    await unseal(key, meta.check);
+    V.key = key; V.pid = me; V.cache = {};
+    await refreshVault(); App.render();
+  }
+  function bioSetup() {
+    const me = S.me(), on = bioGet(me);
+    if (on) {
+      App.ask('¿Dejar de abrir con huella en este móvil? Seguirás pudiendo abrir con el PIN.', { ok: 'Desactivar', cancel: 'Dejarla' }).then(y => { if (y) { bioDel(me); App.toast('Huella desactivada'); App.render(); } });
+      return;
+    }
+    const sh = App.sheet(`<h3>👆 Abrir con huella</h3><div class="muted">Escribe tu PIN una vez para guardarlo protegido con la huella de este móvil.</div>
+      <input id="bp" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN" style="text-align:center;font-size:20px;letter-spacing:6px;margin-top:10px">
+      <div class="actions"><button id="cancel">Cancelar</button><button class="primary" id="ok">Activar</button></div>`);
+    sh.querySelector('#cancel').onclick = App.closeSheet;
+    sh.querySelector('#ok').onclick = async () => {
+      const pin = sh.querySelector('#bp').value.trim(), meta = S.get(metaId(me));
+      try { await unseal(await deriveKey(pin, unb64(meta.salt), meta.iter), meta.check); } catch (e) { App.toast('PIN incorrecto'); return; }
+      App.closeSheet();
+      try {
+        const mode = await bioEnroll(pin);
+        App.toast(mode === 'prf' ? '👆 Huella activada' : '👆 Huella activada (tu móvil no admite el modo más seguro: la clave queda guardada en el móvil)', { ms: 6000 });
+        App.render();
+      } catch (e) { App.toast('No se pudo activar la huella' + (e && e.name === 'NotAllowedError' ? ' (cancelado)' : '')); }
+    };
+  }
+
   let pMonth = App.monthOf(App.today());
+  let bioTried = false;
   function renderPersonal() {
     const view = App.view, me = S.me();
     if (!window.crypto || !crypto.subtle) { view.innerHTML = '<div class="card">Este navegador no permite cifrar. Abre la app desde su dirección https.</div>'; return; }
@@ -783,6 +863,7 @@
         <input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="${meta ? 'PIN' : 'Elige un PIN (mín. 4 cifras)'}" style="text-align:center;font-size:20px;letter-spacing:6px">
         ${meta ? '' : '<input id="pin2" type="password" inputmode="numeric" autocomplete="off" placeholder="Repite el PIN" style="text-align:center;font-size:20px;letter-spacing:6px;margin-top:8px">'}
         <button class="primary block" id="unlock" style="margin-top:12px">${meta ? '🔓 Abrir' : '🔐 Crear mi parte personal'}</button>
+        ${meta && bioGet(me) ? '<button class="block" id="bioBtn" style="margin-top:8px">👆 Abrir con huella</button>' : ''}
         ${meta ? '<button class="small ghost block" id="forgot" style="margin-top:8px">He olvidado el PIN</button>' : '<div class="muted" style="font-size:12px;margin-top:8px">⚠️ Si olvidas el PIN no se puede recuperar.</div>'}</div>`;
       const go = async () => {
         const pin = view.querySelector('#pin').value.trim();
@@ -795,15 +876,24 @@
             S.put('vault', { id: metaId(me), owner: me, salt: b64(salt), iter: ITER, check: await seal(key, { ok: 1 }) });
             V.key = key; V.pid = me; V.cache = {};
             App.toast('🔐 Parte personal creada');
-          } else {
-            const key = await deriveKey(pin, unb64(meta.salt), meta.iter);
-            await unseal(key, meta.check);
-            V.key = key; V.pid = me; V.cache = {};
-          }
-          await refreshVault(); App.render();
+            await refreshVault(); App.render();
+          } else await openWithPin(pin);
         } catch (e) { App.toast('PIN incorrecto'); btn.disabled = false; btn.textContent = '🔓 Abrir'; }
       };
       view.querySelector('#unlock').onclick = go;
+      const bioGo = async () => {
+        try { const pin = await bioPin(me); if (pin) await openWithPin(pin); }
+        catch (e) {
+          if (e && e.name === 'NotAllowedError') return;
+          // El PIN guardado ya no vale (se cambió) o la huella dejó de estar: se quita y se usa el PIN.
+          if (e && e.name === 'OperationError') { bioDel(me); App.toast('La huella guardada ya no sirve: abre con el PIN y vuelve a activarla'); App.render(); }
+          else App.toast('No se pudo abrir con huella: usa el PIN');
+        }
+      };
+      if (view.querySelector('#bioBtn')) {
+        view.querySelector('#bioBtn').onclick = bioGo;
+        if (!bioTried) { bioTried = true; setTimeout(bioGo, 300); }
+      }
       view.querySelector('#pin').onkeydown = ev => { if (ev.key === 'Enter' && meta) go(); };
       if (view.querySelector('#forgot')) view.querySelector('#forgot').onclick = async () => {
         if (!await App.confirmDelete('Sin el PIN no se puede leer nada. ¿Borrar tu parte personal y empezar de cero? (No afecta a nada compartido.)')) return;
@@ -815,7 +905,10 @@
     const m = pMonth, movs = pMovs().filter(x => App.monthOf(x.date) === m).sort((a, b) => b.date.localeCompare(a.date));
     const inc = r2(movs.filter(x => x.type === 'in').reduce((a, x) => a + x.amount, 0)), out = r2(movs.filter(x => x.type === 'out').reduce((a, x) => a + x.amount, 0));
     // Lo compartido que te toca este mes (solo lectura, se calcula al vuelo).
-    const myShare = r2(App.expenses().filter(e => App.monthOf(e.date) === m).reduce((a, e) => a + ((L.expenseShares(e).shares[me] || 0) / 100), 0));
+    const linkedExp = new Set(pMovs().map(x => x.exp).filter(Boolean));
+    const owedOf = x => { const e = x.exp && S.get(x.exp); return e ? r2((L.expenseShares(e).total - (L.expenseShares(e).shares[me] || 0)) / 100) : 0; };
+    const owedT = r2(movs.filter(x => x.type === 'out').reduce((a, x) => a + owedOf(x), 0));
+    const myShare = r2(App.expenses().filter(e => App.monthOf(e.date) === m && !linkedExp.has(e.id)).reduce((a, e) => a + ((L.expenseShares(e).shares[me] || 0) / 100), 0));
     const myContrib = r2(txns().filter(t => t.type === 'in' && t.person === me && App.monthOf(t.date) === m).reduce((a, t) => a + t.amount, 0));
     const pb = pCfg().budget || {}, byCat = {};
     movs.filter(x => x.type === 'out').forEach(x => { byCat[x.category] = r2((byCat[x.category] || 0) + x.amount); });
@@ -824,64 +917,110 @@
     h += monthNav(m, 'p');
     h += `<div class="card"><div class="row" style="text-align:center"><div class="grow"><div class="muted">Ingresos</div><b class="pos">${euros(inc)}</b></div><div class="grow"><div class="muted">Gastos</div><b>${euros(out)}</b></div>
         <div class="grow"><div class="muted">Ahorro</div><b class="${inc - out < 0 ? 'neg' : 'pos'}">${euros(inc - out)}</b></div></div>
-      <div class="muted" style="margin-top:8px;font-size:13px">Además: tu parte de gastos compartidos ${euros(myShare)} · tus aportaciones a la común ${euros(myContrib)}</div></div>`;
+      ${owedT ? `<div style="margin-top:8px;font-size:13px">💶 De tus gastos, <b>${euros(owedT)}</b> los adelantaste en Split y te los deben (recuperables)</div>` : ''}
+      <div class="muted" style="margin-top:8px;font-size:13px">Además: tu parte de otros gastos compartidos ${euros(myShare)} · tus aportaciones a la común ${euros(myContrib)}</div></div>`;
     if (cats.length) h += `<div class="card list">${cats.map(k => { const sp = byCat[k] || 0, bd = pb[k] || 0; return `<div class="item tap" data-pbc="${k}"><div class="emoji">${esc(catOf(k).emoji)}</div><div class="grow">
       <div class="row"><span class="grow ellipsis">${esc(catOf(k).name)}</span><span><b>${euros(sp)}</b>${bd ? ` <span class="muted">/ ${euros(bd)}</span>` : ''}</span></div>${bd ? bar(sp, 0, bd) : ''}</div></div>`; }).join('')}</div>`;
     h += `<button class="block ghost small" id="pBud">✏️ Mi presupuesto</button>`;
     const homeT = r2(movs.filter(x => x.type === 'home').reduce((a, x) => a + x.amount, 0));
     if (homeT) h += `<div class="muted center" style="margin:6px 0">🏠 ${euros(homeT)} salieron de tu cuenta para la casa (ya cuentan en la común, no aquí)</div>`;
     h += `<h2>Movimientos</h2>` + (movs.length ? `<div class="card list">${movs.map(x => x.type === 'home'
-      ? `<div class="item tap" data-pm="${x.id}" style="opacity:.6"><div class="emoji">🏠</div><div class="grow"><div class="ellipsis">${esc(x.desc || 'De la casa')}</div><div class="muted">${esc(App.fmtDate(x.date))} · de la casa, no cuenta</div></div><span class="muted">${euros(x.amount)}</span></div>`
+      ? `<div class="item tap" data-pm="${x.id}" style="opacity:.6"><div class="emoji">🏠</div><div class="grow"><div class="ellipsis">${esc(x.desc || 'De la casa')}</div><div class="muted">${esc(App.fmtDate(x.date))} · de la casa${x.txn ? ', apuntado en la común' : ''}, no cuenta aquí</div></div><span class="muted">${euros(x.amount)}</span></div>`
       : `<div class="item tap" data-pm="${x.id}"><div class="emoji">${x.type === 'in' ? '💰' : esc(catOf(x.category).emoji)}</div>
-      <div class="grow"><div class="ellipsis">${esc(x.desc || (x.type === 'in' ? 'Ingreso' : catOf(x.category).name))}</div><div class="muted">${esc(App.fmtDate(x.date))}</div></div>
+      <div class="grow"><div class="ellipsis">${esc(x.desc || (x.type === 'in' ? 'Ingreso' : catOf(x.category).name))}</div><div class="muted">${esc(App.fmtDate(x.date))}${owedOf(x) ? ` · 💶 a medias, te deben ${euros(owedOf(x))}` : ''}</div></div>
       <b class="${x.type === 'in' ? 'pos' : ''}">${x.type === 'in' ? '+' : '−'}${euros(x.amount)}</b></div>`).join('')}</div>` : '<div class="card empty">Sin movimientos este mes.</div>');
     h += `<div class="btnrow" style="margin-top:10px"><button class="small" id="impP">⬆️ Importar CSV del banco</button><button class="small" id="expP">⬇️ Exportar CSV</button></div>`;
-    h += `<button class="small ghost block" id="chPin" style="margin-top:10px">🔑 Cambiar PIN</button>`;
+    h += `<div class="btnrow" style="margin-top:10px"><button class="small ghost" id="chPin">🔑 Cambiar PIN</button><button class="small ghost" id="bioSet" style="display:none">${bioGet(me) ? '👆 Huella activada ✓' : '👆 Abrir con huella'}</button></div>`;
     view.innerHTML = h;
     bindMonthNav(view, d => { pMonth = d ? addMonths(pMonth, d) : App.monthOf(App.today()); });
     view.querySelector('#lock').onclick = lock;
     view.querySelector('#pBud').onclick = openPBudget;
     view.querySelector('#chPin').onclick = changePin;
+    bioCan().then(ok => { const b = view.querySelector('#bioSet'); if (ok && b) { b.style.display = ''; b.onclick = bioSetup; } });
     view.querySelector('#impP').onclick = () => openImport('personal');
     view.querySelector('#expP').onclick = () => exportMoves('personal');
     view.querySelectorAll('[data-pm]').forEach(el => el.onclick = () => openPMov(pMovs().find(x => x.id === el.dataset.pm)));
     view.querySelectorAll('[data-pbc]').forEach(el => el.onclick = openPBudget);
     App.fabAction = () => openPMov(null);
   }
+  // Gasto personal. «A medias» crea el gasto en Split pagado por ti (aquí cuenta entero, como dinero que te deben);
+  // «De la casa» lo apunta en la común como gasto de la casa y aportación tuya (aquí no suma).
   function openPMov(x) {
-    const isNew = !x;
+    const isNew = !x, me = S.me(), others = App.people().filter(p => p.id !== me);
     let moreCats = false;
     x = x ? Object.assign({}, x) : { id: 'v' + App.uid(), t: 'mov', date: App.today(), amount: '', type: 'out', category: '', desc: '' };
+    const prev = Object.assign({}, x);
+    let mode = x.type === 'home' ? 'home' : x.exp ? 'split' : 'mine';
     const sh = App.sheet(`<h3>${isNew ? 'Nuevo' : 'Editar'} · 🔒 Personal</h3>
-      <div class="seg"><button data-ty="out">Gasto</button><button data-ty="in">Ingreso</button><button data-ty="home">🏠 De la casa</button></div>
+      <div class="seg"><button data-ty="out">Gasto</button><button data-ty="in">Ingreso</button></div>
       <label>Importe (€)</label><input id="amt" type="text" inputmode="decimal" autocomplete="off" class="amount-input" value="${x.amount ? String(x.amount).replace('.', ',') : ''}" placeholder="0">
-      <label>Descripción</label><input id="desc" value="${esc(x.desc || '')}" maxlength="60" autocomplete="off" placeholder="${x.type === 'in' ? 'Ej: Nómina' : 'Ej: Gimnasio'}">
-      <div id="cb"><label>Categoría</label><div class="chips" id="cats"></div></div>
+      <label>Descripción</label><input id="desc" value="${esc(x.desc || '')}" maxlength="60" autocomplete="off" placeholder="Ej: Gimnasio">
+      <div id="cb"><label>Categoría</label><div class="chips" id="cats"></div>
+        <label>¿De quién es el gasto?</label><div class="seg"><button data-md="mine">👤 Solo mío</button><button data-md="split">💶 A medias</button><button data-md="home">🏠 De la casa</button></div>
+        <div class="note" id="mdHint" style="margin-top:6px"></div></div>
       <label>Fecha</label><input id="date" type="date" value="${esc(x.date)}">
       <div class="actions">${isNew ? '' : '<button class="danger" id="del">Eliminar</button>'}<button id="cancel">Cancelar</button><button class="primary" id="ok">Guardar</button></div>`);
-    const $ = s => sh.querySelector(s);
+    const $ = q => sh.querySelector(q);
+    const isOut = () => x.type !== 'in';
     const draw = () => {
-      sh.querySelectorAll('[data-ty]').forEach(b => b.classList.toggle('on', b.dataset.ty === x.type));
-      $('#cb').style.display = x.type === 'out' ? '' : 'none';
+      sh.querySelectorAll('[data-ty]').forEach(b => b.classList.toggle('on', b.dataset.ty === (isOut() ? 'out' : 'in')));
+      sh.querySelectorAll('[data-md]').forEach(b => b.classList.toggle('on', b.dataset.md === mode));
+      $('#cb').style.display = isOut() ? '' : 'none';
+      $('#desc').placeholder = isOut() ? 'Ej: Gimnasio' : 'Ej: Nómina';
+      const v = App.num($('#amt').value) || 0, half = others.length ? r2(v * others.length / (others.length + 1)) : 0;
+      $('#mdHint').innerHTML = mode === 'split'
+        ? `Se apunta en Split pagado por ti y a partes iguales: ${others.map(p => esc(p.name)).join(' y ')} te debe${others.length > 1 ? 'n' : ''} <b>${euros(half)}</b>. Aquí cuenta entero, marcado como dinero que te deben.`
+        : mode === 'home'
+          ? 'Se apunta en la cuenta común como gasto de la casa (sale en Presupuesto) y como aportación tuya por lo mismo: no crea deuda. Aquí no suma.'
+          : 'Solo cuenta en tu parte personal. Nadie más lo ve.';
       const extra = {}; pMovs().forEach(y => { if (y.type === 'out' && y.category) extra[y.category] = (extra[y.category] || 0) + 1; });
       $('#cats').innerHTML = App.catChips(x.category, { collapse: true, open: moreCats, extra });
       sh.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { x.category = b.dataset.cat; draw(); });
       sh.querySelectorAll('[data-morecats]').forEach(b => b.onclick = () => { moreCats = true; draw(); });
     };
-    sh.querySelectorAll('[data-ty]').forEach(b => b.onclick = () => { x.type = b.dataset.ty; draw(); });
+    sh.querySelectorAll('[data-ty]').forEach(b => b.onclick = () => { x.type = b.dataset.ty === 'in' ? 'in' : (mode === 'home' ? 'home' : 'out'); draw(); });
+    sh.querySelectorAll('[data-md]').forEach(b => b.onclick = () => { mode = b.dataset.md; x.type = mode === 'home' ? 'home' : 'out'; draw(); });
+    $('#amt').oninput = draw;
     $('#cancel').onclick = App.closeSheet;
     $('#ok').onclick = async () => {
       const v = App.num($('#amt').value);
       if (!(v > 0)) { App.toast('Pon el importe'); return; }
-      if (x.type === 'out' && !x.category) { App.toast('Elige una categoría'); return; }
-      if (x.type !== 'out') x.category = null;
+      if (isOut() && !x.category) { App.toast('Elige una categoría'); return; }
       Object.assign(x, { amount: r2(v), desc: $('#desc').value.trim(), date: $('#date').value || App.today() });
+      if (!isOut()) { x.category = null; mode = 'mine'; }
+      const changes = [], desc = x.desc || catOf(x.category).name;
+      // Split: crear o actualizar el gasto compartido; quitarlo si ya no es a medias.
+      if (mode === 'split') {
+        const cur = x.exp && S.get(x.exp), split = {}; App.people().forEach(p => { split[p.id] = true; });
+        const e = Object.assign({ id: 'e' + App.uid(), currency: 'EUR', rate: 1, mode: 'equal', split, createdAt: Date.now(),
+          group: S.get('g-casa') ? 'g-casa' : (App.groups()[0] || {}).id }, cur || {}, { description: desc, amount: r2(v), paidBy: me, date: x.date, category: x.category });
+        changes.push({ kind: 'expense', data: e }); x.exp = e.id;
+      } else if (x.exp) { const cur = S.get(x.exp); if (cur) changes.push({ kind: 'expense', data: cur, deleted: true }); delete x.exp; }
+      // De la casa: gasto en la común «pagado desde la cuenta de» esta persona (su aportación gemela se crea sola).
+      const wantTxn = mode === 'home' && (x.txn || !x.src);
+      if (wantTxn) {
+        const cur = x.txn && S.get(x.txn);
+        const t = Object.assign({ id: 'tx' + App.uid(), type: 'out', createdAt: Date.now() }, cur || {}, { date: x.date, amount: r2(v), category: x.category, description: desc, viaPerson: me });
+        changes.push({ kind: 'txn', data: t }); x.txn = t.id;
+      } else if (mode !== 'home' && x.txn) { const cur = S.get(x.txn); if (cur) changes.push({ kind: 'txn', data: cur, deleted: true }); delete x.txn; }
+      x.type = !isOut() ? 'in' : mode === 'home' ? 'home' : 'out';
       const id = x.id, data = Object.assign({}, x); delete data.id;
-      App.closeSheet(); await vaultPut(id, data); App.toast('Guardado (cifrado)');
+      App.closeSheet();
+      if (changes.length) S.putMany(changes);
+      await vaultPut(id, data);
+      App.toast(mode === 'split' ? '💶 Guardado y apuntado en Split' : mode === 'home' && wantTxn ? '🏠 Guardado y apuntado en la común' : 'Guardado (cifrado)');
+      void prev;
     };
-    if ($('#del')) $('#del').onclick = () => {
-      const it = S.get(x.id); App.closeSheet();
-      if (it) { delete V.cache[x.id]; App.removeWithUndo('vault', it, 'Eliminado'); }
+    if ($('#del')) $('#del').onclick = async () => {
+      const it = S.get(x.id), linked = [];
+      if (x.exp && S.get(x.exp)) linked.push({ kind: 'expense', data: S.get(x.exp) });
+      if (x.txn && S.get(x.txn)) linked.push({ kind: 'txn', data: S.get(x.txn) });
+      if (linked.length && !await App.confirmDelete(`¿Eliminar? También se quita ${x.exp ? 'el gasto de Split' : 'el gasto de la cuenta común'}.`)) return;
+      App.closeSheet();
+      if (!it) return;
+      delete V.cache[x.id];
+      S.putMany([{ kind: 'vault', data: it, deleted: true }].concat(linked.map(l => Object.assign({ deleted: true }, l))));
+      App.toast('Eliminado', { undo: () => { S.putMany([{ kind: 'vault', data: it }].concat(linked)); refreshVault(); } });
     };
     draw();
   }
@@ -913,7 +1052,8 @@
       for (const [id, v] of Object.entries(V.cache)) changes.push({ kind: 'vault', data: Object.assign({ id, owner: V.pid }, await seal(key, v.data)) });
       changes.push({ kind: 'vault', data: { id: metaId(V.pid), owner: V.pid, salt: b64(salt), iter: ITER, check: await seal(key, { ok: 1 }) } });
       V.key = key; V.cache = {};
-      S.putMany(changes); await refreshVault(); App.toast('🔑 PIN cambiado');
+      S.putMany(changes); await refreshVault();
+      if (bioGet(V.pid)) { bioDel(V.pid); App.toast('🔑 PIN cambiado · vuelve a activar la huella', { ms: 5000 }); App.render(); } else App.toast('🔑 PIN cambiado');
     };
   }
   App.modules.personal = { render: renderPersonal };

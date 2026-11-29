@@ -142,7 +142,7 @@
     t.innerHTML = `<span>${esc(msg)}</span>${opts.undo ? '<button class="toast-undo">Deshacer</button>' : ''}`;
     document.body.appendChild(t);
     if (opts.undo) t.querySelector('.toast-undo').onclick = () => { t.remove(); opts.undo(); };
-    setTimeout(() => t.remove(), opts.undo ? 5000 : 2400);
+    setTimeout(() => t.remove(), opts.ms || (opts.undo ? 5000 : 2400));
   };
   // Diálogo propio (confirm/alert del navegador fallan en apps instaladas).
   App.ask = function (msg, opts) {
