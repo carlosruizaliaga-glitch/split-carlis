@@ -268,6 +268,10 @@
   function cleanupOld() {
     const old = occs().filter(o => !o.meal && !o.started && !o.doneAt && isPastWeek(o.week));
     if (old.length) S.putMany(old.map(o => ({ kind: 'chorewk', data: o, deleted: true })));
+    // Los puntos de una tarea mandan en toda la semana actual (hechas o no); las semanas pasadas no se tocan.
+    const mon = App.mondayOf(App.today());
+    const rew = occs().filter(o => o.week >= mon).map(o => { const c = S.get(o.chore); return c && (c.weight || 1) !== (o.w || 1) ? Object.assign({}, o, { w: c.weight || 1 }) : null; }).filter(Boolean);
+    if (rew.length) S.putMany(rew.map(o => ({ kind: 'chorewk', data: o })));
     // Hechas y puestas «a los dos» después: la hicieron los dos (puntos a medias).
     const fix = occs().filter(o => o.doneAt && (o.plus || []).length && !(o.doneWith || []).length && doer(o) === o.who);
     if (fix.length) S.putMany(fix.map(o => ({ kind: 'chorewk', data: Object.assign({}, o, { doneWith: o.plus.slice() }) })));
@@ -608,7 +612,8 @@
       if (c.link === 'cook' && !(c.cookMeals || ['comida', 'cena']).length) { App.toast('Elige al menos una comida'); return; }
       c.active = $('#act').checked;
       if ($('#pow')) { c.power = $('#pow').checked; c.weather = $('#wx').checked; }
-      S.put('chore', c); App.closeSheet(); App.toast('Tarea guardada');
+      const oldW = (S.get(c.id) || {}).weight;
+      S.put('chore', c); App.closeSheet(); App.toast(oldW != null && oldW !== c.weight ? `Tarea guardada · ahora vale ${c.weight} pts (también esta semana)` : 'Tarea guardada');
     };
     const del = $('#del');
     if (del) del.onclick = async () => {
