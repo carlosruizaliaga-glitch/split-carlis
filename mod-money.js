@@ -578,7 +578,135 @@
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
 
-  App.modules.budget = { render: sub => (sub === 'bills' ? renderBills() : sub === 'year' ? renderYear() : renderMonth()) };
+  // ---------- Gráficas ----------
+  // Dos series fijas en todas las gráficas: entradas = azul, gastos = naranja (paleta validada, orden fijo).
+  const VZ = { inc: 'var(--vzi)', out: 'var(--vzo)', one: 'var(--vzi)', grid: 'var(--line)', ink: 'var(--muted)' };
+  const kfmt = v => Math.abs(v) >= 1000 ? (v / 1000).toLocaleString('es-ES', { maximumFractionDigits: 1 }) + 'k' : String(Math.round(v));
+  const niceMax = v => { if (v <= 0) return 10; const p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p; };
+  // Barras agrupadas por mes. series: [{ name, color, values[] }]. Cada barra lleva data-tip (se muestra al tocar).
+  function barsSvg(labels, series, tips) {
+    const W = 340, H = 170, L = 30, B = 20, T = 8, w = W - L - 4, h = H - B - T;
+    const max = niceMax(Math.max(1, ...series.flatMap(s => s.values.map(v => Math.max(0, v)))));
+    const gw = w / labels.length, bw = Math.max(3, Math.min(18, (gw - 6) / series.length - 2));
+    let g = '';
+    [0, 0.5, 1].forEach(f => { const y = T + h - f * h; g += `<line x1="${L}" x2="${W - 4}" y1="${y}" y2="${y}" style="stroke:${VZ.grid}" stroke-width="1"/><text x="${L - 4}" y="${y + 3}" text-anchor="end">${kfmt(max * f)}</text>`; });
+    labels.forEach((lb, i) => {
+      const cx = L + gw * i + gw / 2, x0 = cx - (series.length * (bw + 2) - 2) / 2;
+      series.forEach((s, k) => {
+        const v = Math.max(0, s.values[i] || 0), bh = v / max * h, x = x0 + k * (bw + 2), y = T + h - bh;
+        if (bh > 0) g += `<path d="M${x},${T + h}V${y + Math.min(4, bh)}q0,-${Math.min(4, bh)} ${Math.min(4, bh)},-${Math.min(4, bh)}h${bw - 2 * Math.min(4, bh)}q${Math.min(4, bh)},0 ${Math.min(4, bh)},${Math.min(4, bh)}V${T + h}z" style="fill:${s.color}"/>`;
+      });
+      g += `<rect x="${L + gw * i}" y="${T}" width="${gw}" height="${h + B}" fill="transparent" data-tip="${esc(tips[i])}" class="vzhit"/>`;
+      g += `<text x="${cx}" y="${H - 5}" text-anchor="middle">${esc(lb)}</text>`;
+    });
+    return `<svg viewBox="0 0 ${W} ${H}" class="vz" role="img">${g}</svg>`;
+  }
+  // Línea (saldo de la común por días).
+  function lineSvg(pts, tipOf) {
+    const W = 340, H = 150, L = 34, B = 20, T = 8, w = W - L - 6, h = H - B - T;
+    if (pts.length < 2) return '<div class="muted" style="padding:8px">Aún no hay datos suficientes.</div>';
+    const ys = pts.map(p => p.y), lo = Math.min(0, ...ys), hi = niceMax(Math.max(...ys, 1));
+    const X = i => L + i / (pts.length - 1) * w, Y = v => T + h - (v - lo) / (hi - lo || 1) * h;
+    let g = '';
+    [lo, (lo + hi) / 2, hi].forEach(v => { g += `<line x1="${L}" x2="${W - 6}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:${VZ.grid}"/><text x="${L - 4}" y="${Y(v) + 3}" text-anchor="end">${kfmt(v)}</text>`; });
+    if (lo < 0) g += `<line x1="${L}" x2="${W - 6}" y1="${Y(0)}" y2="${Y(0)}" style="stroke:${VZ.ink}" stroke-dasharray="3 3"/>`;
+    g += `<path d="${pts.map((p, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ',' + Y(p.y).toFixed(1)).join('')}" fill="none" style="stroke:${VZ.one}" stroke-width="2" stroke-linejoin="round"/>`;
+    const step = Math.max(1, Math.ceil(pts.length / 5));
+    pts.forEach((p, i) => { if (i % step === 0 || i === pts.length - 1) g += `<text x="${X(i)}" y="${H - 5}" text-anchor="${i === pts.length - 1 ? 'end' : i === 0 ? 'start' : 'middle'}">${esc(+p.x.slice(8) + ' ' + shortMonth(p.x.slice(0, 7)))}</text>`; });
+    const last = pts[pts.length - 1];
+    g += `<circle cx="${X(pts.length - 1)}" cy="${Y(last.y)}" r="4" style="fill:${VZ.one};stroke:var(--card)" stroke-width="2"/>`;
+    const sw = w / pts.length;
+    pts.forEach((p, i) => { g += `<rect x="${X(i) - sw / 2}" y="${T}" width="${sw}" height="${h}" fill="transparent" class="vzhit" data-tip="${esc(tipOf(p))}" data-cx="${X(i)}"/>`; });
+    g += `<line class="vzcross" x1="0" x2="0" y1="${T}" y2="${T + h}" style="stroke:${VZ.ink};display:none" stroke-width="1"/>`;
+    return `<svg viewBox="0 0 ${W} ${H}" class="vz" role="img">${g}</svg>`;
+  }
+  const legend = items => `<div class="vzleg">${items.map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join('')}</div>`;
+  // Tocar (o pasar el ratón) sobre una barra/punto muestra su dato debajo de la gráfica.
+  function bindTips(root) {
+    root.querySelectorAll('.vzbox').forEach(box => {
+      const tip = box.querySelector('.vztip'), cross = box.querySelector('.vzcross'), def = tip ? tip.innerHTML : '';
+      box.querySelectorAll('.vzhit').forEach(el => {
+        const show = () => {
+          box.querySelectorAll('.vzhit.on').forEach(x => x.classList.remove('on')); el.classList.add('on');
+          if (tip) tip.textContent = el.dataset.tip;
+          if (cross && el.dataset.cx) { cross.setAttribute('x1', el.dataset.cx); cross.setAttribute('x2', el.dataset.cx); cross.style.display = 'inline'; }
+        };
+        el.addEventListener('pointerenter', show); el.addEventListener('click', show);
+      });
+      box.addEventListener('pointerleave', ev => { if (ev.pointerType === 'mouse' && tip) { tip.innerHTML = def; if (cross) cross.style.display = 'none'; box.querySelectorAll('.vzhit.on').forEach(x => x.classList.remove('on')); } });
+    });
+  }
+  let gRange = 6, gCat = null;
+  function renderCharts() {
+    const view = App.view, cur = App.monthOf(App.today()), c = cfg();
+    const months = Array.from({ length: gRange }, (_, i) => addMonths(cur, i - gRange + 1));
+    const inc = months.map(m => r2(txns().filter(t => t.type === 'in' && App.monthOf(t.date) === m).reduce((a, t) => a + t.amount, 0)));
+    const moves = months.map(m => monthMoves(m));
+    const out = moves.map(ms => r2(ms.reduce((a, x) => a + x.amount, 0)));
+    const outC = moves.map(ms => r2(ms.filter(x => x.src === 'common').reduce((a, x) => a + x.amount, 0)));
+    const outS = moves.map((ms, i) => r2(out[i] - outC[i]));
+    const totOut = r2(out.reduce((a, x) => a + x, 0)), totIn = r2(inc.reduce((a, x) => a + x, 0));
+    const withData = out.filter(x => x > 0).length || 1;
+    const lbl = months.map(m => shortMonth(m));
+    let h = `<div class="chips" style="margin:4px 0 8px">${[[3, '3 meses'], [6, '6 meses'], [12, '12 meses']].map(([n, t]) => `<button data-gr="${n}" class="${gRange === n ? 'on' : ''}">${t}</button>`).join('')}</div>`;
+    // Cifras clave
+    h += `<div class="card"><div class="row" style="text-align:center"><div class="grow"><div class="muted">Gastado</div><b style="font-size:18px">${euros(totOut)}</b></div>
+      <div class="grow"><div class="muted">Media al mes</div><b style="font-size:18px">${euros(totOut / withData)}</b></div>
+      <div class="grow"><div class="muted">Entró en la común</div><b style="font-size:18px">${euros(totIn)}</b></div></div></div>`;
+    // 1) Entradas y gastos por mes
+    const tip1 = months.map((m, i) => `${monthName(m)}: entraron ${euros(inc[i])} · se gastaron ${euros(out[i])} (${euros(outC[i])} común + ${euros(outS[i])} Split) · ${inc[i] - out[i] >= 0 ? 'sobran' : 'faltan'} ${euros(Math.abs(inc[i] - out[i]))}`);
+    h += `<div class="card vzbox"><b>Entradas y gastos por mes</b>${legend([['Entradas a la común', VZ.inc], ['Gastos de la casa', VZ.out]])}
+      ${barsSvg(lbl, [{ name: 'Entradas', color: VZ.inc, values: inc }, { name: 'Gastos', color: VZ.out, values: out }], tip1)}
+      <div class="vztip muted">Toca un mes para ver el detalle</div></div>`;
+    // 2) En qué se va (periodo), con su evolución al tocar una categoría
+    const byCat = {}; moves.flat().forEach(x => { byCat[x.category] = r2((byCat[x.category] || 0) + x.amount); });
+    const cats = Object.keys(byCat).filter(k => byCat[k] > 0).sort((a, b) => byCat[b] - byCat[a]);
+    const top = cats.slice(0, 8), rest = cats.slice(8), restT = r2(rest.reduce((a, k) => a + byCat[k], 0)), maxC = byCat[top[0]] || 1;
+    if (gCat && !byCat[gCat]) gCat = null;
+    h += `<div class="card"><b>En qué se va</b><div class="muted" style="font-size:12px">Últimos ${gRange} meses · toca una para ver cómo evoluciona</div>
+      <div class="hbars">${top.map(k => `<div class="hbar tap${gCat === k ? ' on' : ''}" data-gc="${k}"><span class="hl">${esc(catOf(k).emoji)} ${esc(catOf(k).name)}</span>
+        <span class="ht"><i style="width:${byCat[k] / maxC * 100}%"></i></span><b>${euros(byCat[k])}</b><em>${Math.round(byCat[k] / (totOut || 1) * 100)}%</em></div>`).join('')}
+        ${restT ? `<div class="hbar"><span class="hl">📦 ${rest.length} más</span><span class="ht"><i style="width:${restT / maxC * 100}%;opacity:.5"></i></span><b>${euros(restT)}</b><em>${Math.round(restT / (totOut || 1) * 100)}%</em></div>` : ''}
+        ${cats.length ? '' : '<div class="muted" style="padding:8px">Sin gastos en este periodo.</div>'}</div>`;
+    if (gCat) {
+      const v = months.map(m => r2(monthMoves(m).filter(x => x.category === gCat).reduce((a, x) => a + x.amount, 0)));
+      const bud = (c.budget || {})[gCat];
+      h += `<div class="vzbox" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px"><b>${esc(catOf(gCat).emoji)} ${esc(catOf(gCat).name)} por mes</b>${bud ? ` <span class="muted">· presupuesto ${euros(bud)}</span>` : ''}
+        ${barsSvg(lbl, [{ name: catOf(gCat).name, color: VZ.out, values: v }], months.map((m, i) => `${monthName(m)}: ${euros(v[i])}${bud ? (v[i] > bud ? ` · ${euros(v[i] - bud)} por encima del presupuesto` : ` · ${euros(bud - v[i])} por debajo del presupuesto`) : ''}`))}
+        <div class="vztip muted">Media ${euros(v.reduce((a, x) => a + x, 0) / (v.filter(x => x > 0).length || 1))} al mes · toca un mes</div></div>`;
+    }
+    h += `</div>`;
+    // 3) De dónde sale el gasto: común vs Split
+    h += `<div class="card vzbox"><b>Desde dónde se paga</b>${legend([['Cuenta común', VZ.inc], ['Split (lo paga uno)', VZ.out]])}
+      ${barsSvg(lbl, [{ name: 'Común', color: VZ.inc, values: outC }, { name: 'Split', color: VZ.out, values: outS }], months.map((m, i) => `${monthName(m)}: ${euros(outC[i])} desde la común · ${euros(outS[i])} en Split`))}
+      <div class="vztip muted">Toca un mes para ver el detalle</div></div>`;
+    // 4) Saldo de la común
+    if (c.startDate) {
+      const from = [months[0] + '-01', c.startDate].sort()[1], today = App.today(), pts = [];
+      let bal = commonBalance(App.addDays(from, -1)) || 0;
+      const byDay = {}; txns().filter(t => t.date >= from && t.date <= today).forEach(t => { byDay[t.date] = r2((byDay[t.date] || 0) + (t.type === 'in' ? t.amount : -t.amount)); });
+      for (let d = from, k = 0; d <= today && k < 400; d = App.addDays(d, 1), k++) { bal = r2(bal + (byDay[d] || 0)); pts.push({ x: d, y: bal, d: byDay[d] || 0 }); }
+      const minP = pts.reduce((a, p) => !a || p.y < a.y ? p : a, null);
+      h += `<div class="card vzbox"><b>Saldo de la cuenta común</b>
+        ${lineSvg(pts, p => `${App.fmtDate(p.x)}: ${euros(p.y)}${p.d ? ` (${p.d > 0 ? '+' : '−'}${euros(Math.abs(p.d))} ese día)` : ''}`)}
+        <div class="vztip muted">Hoy ${euros(pts.length ? pts[pts.length - 1].y : 0)}${minP ? ` · lo más bajo: ${euros(minP.y)} el ${esc(App.fmtDate(minP.x))}` : ''}</div></div>`;
+    }
+    // 5) Quién mete dinero
+    const ps = App.people(), per = ps.map(p => months.map(m => r2(txns().filter(t => t.type === 'in' && t.person === p.id && App.monthOf(t.date) === m).reduce((a, t) => a + t.amount, 0))));
+    if (per.some(v => v.some(x => x))) h += `<div class="card vzbox"><b>Quién mete dinero en la común</b>${legend(ps.map((p, i) => [p.name, i ? VZ.out : VZ.inc]))}
+      ${barsSvg(lbl, ps.map((p, i) => ({ name: p.name, color: i ? VZ.out : VZ.inc, values: per[i] })), months.map((m, i) => `${monthName(m)}: ` + ps.map((p, k) => `${p.name} ${euros(per[k][i])}`).join(' · ')))}
+      <div class="vztip muted">Incluye lo que se paga desde la cuenta de cada uno (el alquiler) · toca un mes</div></div>`;
+    // Tabla (accesible y para mirar cifras exactas)
+    h += `<details class="card"><summary><b>Ver los números</b></summary><table class="vztab"><tr><th>Mes</th><th>Entradas</th><th>Gastos</th><th>Diferencia</th></tr>
+      ${months.map((m, i) => `<tr><td>${esc(monthName(m))}</td><td>${euros(inc[i])}</td><td>${euros(out[i])}</td><td class="${inc[i] - out[i] < 0 ? 'neg' : 'pos'}">${euros(inc[i] - out[i])}</td></tr>`).join('')}</table></details>`;
+    view.innerHTML = h;
+    view.querySelectorAll('[data-gr]').forEach(b => b.onclick = () => { gRange = +b.dataset.gr; App.render(); });
+    view.querySelectorAll('[data-gc]').forEach(b => b.onclick = () => { gCat = gCat === b.dataset.gc ? null : b.dataset.gc; App.render(); });
+    bindTips(view);
+    App.fabAction = () => openNewMove();
+  }
+
+  App.modules.budget = { render: sub => (sub === 'bills' ? renderBills() : sub === 'year' ? renderYear() : sub === 'charts' ? renderCharts() : renderMonth()) };
 
   // ---------- Vista: Cuenta común ----------
   let cMonth = App.monthOf(App.today());
@@ -928,6 +1056,14 @@
       <div class="muted" style="margin-top:8px;font-size:13px">Además: tu parte de otros gastos compartidos ${euros(myShare)} · tus aportaciones a la común ${euros(myContrib)}</div></div>`;
     if (cats.length) h += `<div class="card list">${cats.map(k => { const sp = byCat[k] || 0, bd = pb[k] || 0; return `<div class="item tap" data-pbc="${k}"><div class="emoji">${esc(catOf(k).emoji)}</div><div class="grow">
       <div class="row"><span class="grow ellipsis">${esc(catOf(k).name)}</span><span><b>${euros(sp)}</b>${bd ? ` <span class="muted">/ ${euros(bd)}</span>` : ''}</span></div>${bd ? bar(sp, 0, bd) : ''}</div></div>`; }).join('')}</div>`;
+    {
+      const ms = Array.from({ length: 6 }, (_, i) => addMonths(m, i - 5)), all = pMovs();
+      const pin = ms.map(mm => r2(all.filter(x => x.type === 'in' && App.monthOf(x.date) === mm).reduce((a, x) => a + x.amount, 0)));
+      const pout = ms.map(mm => r2(all.filter(x => x.type === 'out' && App.monthOf(x.date) === mm).reduce((a, x) => a + x.amount, 0)));
+      if (pin.some(x => x) || pout.some(x => x)) h += `<div class="card vzbox"><b>Ingresos y gastos (6 meses)</b>${legend([['Ingresos', VZ.inc], ['Gastos', VZ.out]])}
+        ${barsSvg(ms.map(shortMonth), [{ name: 'Ingresos', color: VZ.inc, values: pin }, { name: 'Gastos', color: VZ.out, values: pout }], ms.map((mm, i) => `${monthName(mm)}: ingresos ${euros(pin[i])} · gastos ${euros(pout[i])} · ${pin[i] - pout[i] >= 0 ? 'ahorro' : 'te faltan'} ${euros(Math.abs(pin[i] - pout[i]))}`))}
+        <div class="vztip muted">Ahorro medio ${euros((pin.reduce((a, x) => a + x, 0) - pout.reduce((a, x) => a + x, 0)) / (ms.filter((_, i) => pin[i] || pout[i]).length || 1))} al mes · toca un mes</div></div>`;
+    }
     h += `<button class="block ghost small" id="pBud">✏️ Mi presupuesto</button>`;
     const homeT = r2(movs.filter(x => x.type === 'home').reduce((a, x) => a + x.amount, 0));
     if (homeT) h += `<div class="muted center" style="margin:6px 0">🏠 ${euros(homeT)} salieron de tu cuenta para la casa (ya cuentan en la común, no aquí)</div>`;
@@ -942,6 +1078,7 @@
     bindMonthNav(view, d => { pMonth = d ? addMonths(pMonth, d) : App.monthOf(App.today()); });
     view.querySelector('#lock').onclick = lock;
     view.querySelector('#pBud').onclick = openPBudget;
+    bindTips(view);
     view.querySelector('#chPin').onclick = changePin;
     bioCan().then(ok => { const b = view.querySelector('#bioSet'); if (ok && b) { b.style.display = ''; b.onclick = bioSetup; } });
     view.querySelector('#impP').onclick = () => openImport('personal');

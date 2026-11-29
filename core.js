@@ -209,7 +209,7 @@
   // ---------- Navegación ----------
   const MODS = [
     { id: 'home', icon: '🏠', name: 'Inicio', title: 'Inicio', subs: [] },
-    { id: 'budget', icon: '📊', name: 'Presupuesto', title: 'Presupuesto', group: 'money', subs: [['month', 'Mes'], ['bills', 'Recibos'], ['year', 'Año']] },
+    { id: 'budget', icon: '📊', name: 'Presupuesto', title: 'Presupuesto', group: 'money', subs: [['month', 'Mes'], ['charts', 'Gráficas'], ['bills', 'Recibos'], ['year', 'Año']] },
     { id: 'common', icon: '🏦', name: 'Común', title: 'Cuenta común', group: 'money', subs: [] },
     { id: 'split', icon: '💶', name: 'Split', title: 'Gastos compartidos', group: 'money', subs: [['balance', 'Saldo'], ['moves', 'Movimientos'], ['stats', 'Resumen']] },
     { id: 'personal', icon: '🔒', name: 'Personal', title: 'Personal', group: 'money', subs: [] },
