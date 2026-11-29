@@ -834,10 +834,13 @@
   const FX = {};
   const fNew = () => ({ period: '6', month: App.monthOf(App.today()), from: '', to: '', cat: '', grp: '', dir: '', who: '', src: '', min: '', max: '', q: '', k: '', wd: '' });
   const fState = scope => FX[scope] || (FX[scope] = fNew());
-  const SCOPE_MOD = { home: 'budget', common: 'common', personal: 'personal' };
+  const SCOPE_MOD = { home: 'budget', common: 'common', personal: 'personal', split: 'split' };
   const WD = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
   // Movimientos normalizados de cada ámbito.
   function scopeMovs(scope) {
+    if (scope === 'split') return App.expenses().map(e => ({ id: e.id, date: e.date, amount: expEur(e), type: 'out', category: e.category, grp: e.group || null, desc: e.description || '', who: e.paidBy, src: 'split', raw: e }))
+      .concat(App.payments().map(pm => ({ id: pm.id, date: pm.date, amount: pm.currency && pm.currency !== 'EUR' ? r2(pm.amount / ((App.rates() || {})[pm.currency] || 1)) : pm.amount, type: 'move', dir: 'in', category: null, grp: null,
+        desc: `${(App.person(pm.from) || {}).name} pagó a ${(App.person(pm.to) || {}).name}${pm.note ? ' · ' + pm.note : ''}`, who: pm.from, src: 'pay', raw: pm })));
     if (scope === 'personal') return pMovs().map(x => ({ id: x.id, date: x.date, amount: x.amount, type: x.type, dir: x.dir, category: x.category, grp: (S.get(x.category) || {}).group || null, desc: x.desc || '', who: S.me(), src: 'personal', raw: x }));
     const com = txns().map(t => ({ id: t.id, date: t.date, amount: t.amount, type: t.transfer ? 'move' : t.type, dir: t.type, category: t.category, grp: (S.get(t.category) || {}).group || null, desc: t.description || '', who: t.type === 'in' ? t.person || '' : '', src: 'common', raw: t }));
     if (scope === 'common') return com;
@@ -897,8 +900,8 @@
     const sh = App.sheet(`<h3>⚙️ Filtros</h3>
       <label>Supercategoría</label>${seg('grp', [['', 'Todas']].concat(supers().map(g => [g.id, `${esc(g.emoji)} ${esc(g.name)}`])).concat([['__none', '📦 Otros']]))}
       <label>Categoría</label><select id="fcat"><option value="">Todas</option>${used.map(k => `<option value="${k}" ${F.cat === k ? 'selected' : ''}>${(S.get(k) || {}).inc ? '⬆ ' : ''}${esc(catOf(k).emoji)} ${esc(catOf(k).name)}</option>`).join('')}</select>
-      <label>Tipo</label>${seg('dir', [['', 'Todo'], ['out', 'Gastos'], ['in', 'Entradas'], ['move', '🔁 Entre cuentas']])}
-      ${scope !== 'personal' ? `<label>${scope === 'home' ? 'Quién pagó / aportó' : 'Quién aportó'}</label>${seg('who', [['', 'Todos']].concat(ps.map(p => [p.id, esc(p.name)])))}` : ''}
+      <label>Tipo</label>${scope === 'split' ? seg('dir', [['', 'Todo'], ['out', 'Gastos'], ['move', '💸 Pagos entre vosotros']]) : seg('dir', [['', 'Todo'], ['out', 'Gastos'], ['in', 'Entradas'], ['move', '🔁 Entre cuentas']])}
+      ${scope !== 'personal' ? `<label>${scope === 'home' ? 'Quién pagó / aportó' : scope === 'split' ? 'Quién pagó' : 'Quién aportó'}</label>${seg('who', [['', 'Todos']].concat(ps.map(p => [p.id, esc(p.name)])))}` : ''}
       ${scope === 'home' ? `<label>Origen</label>${seg('src', [['', 'Todo'], ['common', '🏦 Común'], ['split', '💶 Split']])}` : ''}
       <label>Importe (€)</label><div class="row" style="gap:8px"><input id="fmin" inputmode="decimal" placeholder="Mínimo" value="${esc(F.min)}"><input id="fmax" inputmode="decimal" placeholder="Máximo" value="${esc(F.max)}"></div>
       <label>Buscar (comercio, texto…)</label><input id="fq" value="${esc(F.q)}" placeholder="Ej: Mercadona" autocomplete="off">
@@ -924,12 +927,13 @@
     if (!x) return;
     if (x.src === 'personal') return openPMov(pMovs().find(y => y.id === x.id));
     if (x.src === 'split') return App.modules.split.openExpense(S.get(x.id));
+    if (x.src === 'pay') return App.modules.split.openPayment(S.get(x.id));
     const t = S.get(x.id); if (t && t.viaOf && S.get(t.viaOf)) { App.toast('Va unida a su recibo: cambia el recibo o su gasto'); return openTxn(S.get(t.viaOf)); }
     openTxn(t);
   }
   function movRow(x) {
     const mv = x.type === 'move', isIn = x.type === 'in' || (mv && x.dir === 'in'), home = x.type === 'home' || mv;
-    const cat = mv ? { emoji: '🔁', name: 'Movimiento entre cuentas' } : isIn ? (incCatOk(x.category) ? catOf(x.category) : { emoji: '💰', name: x.src === 'personal' ? 'Ingreso' : 'Entrada' }) : x.type === 'home' ? { emoji: '🏠', name: 'De la casa' } : catOf(x.category);
+    const cat = x.src === 'pay' ? { emoji: '💸', name: 'Pago entre vosotros' } : mv ? { emoji: '🔁', name: 'Movimiento entre cuentas' } : isIn ? (incCatOk(x.category) ? catOf(x.category) : { emoji: '💰', name: x.src === 'personal' ? 'Ingreso' : 'Entrada' }) : x.type === 'home' ? { emoji: '🏠', name: 'De la casa' } : catOf(x.category);
     const who = x.who && x.src !== 'personal' ? (App.person(x.who) || {}).name : '';
     const meta = [App.fmtDate(x.date), cat.name, x.src === 'split' ? `💶 pagó ${who}` : x.src === 'common' ? (isIn && who ? `🏦 ${who}` : '🏦 común') : '', home ? 'no cuenta' : ''].filter(Boolean).join(' · ');
     return `<div class="item tap" data-mov="${x.src}|${x.id}"${home ? ' style="opacity:.6"' : ''}><div class="emoji">${esc(cat.emoji)}</div><div class="grow"><div class="ellipsis">${esc(x.desc || cat.name)}</div><div class="muted ellipsis">${esc(meta)}</div></div>
@@ -1013,7 +1017,7 @@
         ${ps.map(p => {
           const fixed = (c.contrib || {})[p.id] || 0, got = r2(list.filter(t => t.type === 'in' && !t.transfer && t.person === p.id).reduce((a, t) => a + t.amount, 0));
           const done = S.has(`ctb-${p.id}-${m}`);
-          return `<div class="row" style="padding:6px 0">${App.avatar(p, 1)}<span class="grow"><b>${esc(p.name)}</b><div class="muted">${fixed ? `Fija ${euros(fixed)} el día ${c.contribDay}${done ? ' ✓' : ' · pendiente'}` : 'Sin aportación fija'}</div></span><b>${euros(got)}</b></div>`;
+          return `<div class="row tap" data-go="m:${m}|dir:in|who:${p.id}" style="padding:6px 0">${App.avatar(p, 1)}<span class="grow"><b>${esc(p.name)}</b><div class="muted">${fixed ? `Fija ${euros(fixed)} el día ${c.contribDay}${done ? ' ✓' : ' · pendiente'}` : 'Sin aportación fija'}</div></span><b>${euros(got)}</b></div>`;
         }).join('')}
         <button class="small block" id="addIn" style="margin-top:6px">＋ Aportación suelta</button></div>`;
       const pb = pend.items.filter(x => x.type === 'out');
@@ -2002,5 +2006,6 @@
   // importText: abre la revisión con un texto CSV (para pruebas).
   App.bankCsv = { parseBankCsv, classify, merchantKey, rowId, importText: (acc, text) => { openImport(acc); const sh = document.querySelector('.sheet:last-of-type') || document.querySelector('.sheet'); review(sh, acc, parseBankCsv(text)); } };
 
+  App.explore = { movesTab, bindMoves, filterBar, bindFilterBar, fState, fRange, fApply, scopeMovs, drill, groupRows, hbarsHtml, barsSvg, stackSvg, legend, bindTips, gInfo, gColor, supers, gOf };
   App.cuentas = { homeCard, bindHome, runAuto, openTxn, openBill, openBillMonth, commonBalance, spentByCat, cfg };
 })();

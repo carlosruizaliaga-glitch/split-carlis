@@ -7,7 +7,10 @@
 
   function render(sub) {
     App.fabAction = () => openExpense();
-    if (sub === 'moves') renderMoves();
+    const X = App.explore;
+    if (sub === 'moves' && X) { App.view.innerHTML = X.movesTab('split') + `<button class="block ghost" id="addPayment" style="margin-top:10px">💸 Registrar un pago entre vosotros</button>`; X.bindMoves(App.view, 'split'); App.view.querySelector('#addPayment').onclick = () => openPayment(); }
+    else if (sub === 'moves') renderMoves();
+    else if (sub === 'stats' && X) renderStats2(X);
     else if (sub === 'stats') renderStats();
     else renderBalance();
   }
@@ -64,7 +67,7 @@
     }
     h += `<h2>Cada uno</h2><div class="card list">`;
     ps.forEach(p => {
-      h += `<div class="item">${App.avatar(p)}<div class="grow"><b>${esc(p.name)}</b>
+      h += `<div class="item tap" data-go="who:${p.id}|dir:out">${App.avatar(p)}<div class="grow"><b>${esc(p.name)}</b>
         <div class="muted">Ha pagado ${eur(paid[p.id] || 0)} · Su parte ${eur(owed[p.id] || 0)}</div></div>${App.balPill(bal[p.id] || 0)}</div>`;
     });
     h += `</div>`;
@@ -80,9 +83,9 @@
     else {
       Object.entries(byGroup).sort((a, c) => c[1] - a[1]).forEach(([g, c]) => {
         const gg = App.group(g);
-        h += `<div class="item"><div class="emoji">${esc(gg.emoji)}</div><div class="grow">${esc(gg.name)}</div><div class="amount">${eur(c)}</div></div>`;
+        h += `<div class="item tap" data-go="m:${m}|g:${g}"><div class="emoji">${esc(gg.emoji)}</div><div class="grow">${esc(gg.name)}</div><div class="amount">${eur(c)}</div><span class="muted">›</span></div>`;
       });
-      h += `<div class="item"><div class="emoji">Σ</div><div class="grow"><b>Total</b></div><div class="amount">${eur(totalMonth)}</div></div>`;
+      h += `<div class="item tap" data-go="m:${m}|dir:out"><div class="emoji">Σ</div><div class="grow"><b>Total</b></div><div class="amount">${eur(totalMonth)}</div><span class="muted">›</span></div>`;
     }
     h += `</div><button class="block ghost" id="addPayment">💸 Registrar un pago entre vosotros</button>`;
     view.innerHTML = h;
@@ -92,6 +95,49 @@
       openPayment({ from: t.from, to: t.to, amount: t.cents / 100, note: 'Saldar cuentas' });
     });
     view.querySelector('#addPayment').onclick = () => openPayment();
+    if (App.explore) view.querySelectorAll('[data-go]').forEach(el => el.onclick = () => { const F = App.explore.fState('split'); Object.assign(F, { cat: '', grp: '', who: '', dir: '', k: '', wd: '', q: '', min: '', max: '' }); if (!/m:/.test(el.dataset.go)) F.period = 'all'; App.explore.drill('split', el.dataset.go); });
+  }
+
+  // ---------- Resumen con filtros y todo clicable (como el resto de Dinero) ----------
+  function renderStats2(X) {
+    const E = v => eur(Math.round(v * 100)), view = App.view, scope = 'split', F = X.fState(scope), all = X.scopeMovs(scope), R = X.fRange(F, all), list = X.fApply(all, F, R), ps = App.people();
+    const exps = list.filter(x => x.type === 'out'), tot = exps.reduce((a, x) => a + x.amount, 0);
+    const lbl = R.ms.map(m => new Date(m + '-15T12:00:00').toLocaleDateString('es-ES', { month: 'short' }).replace('.', ''));
+    let h = X.filterBar(scope);
+    // Comparación con el periodo anterior de la misma duración
+    let cmp = '';
+    if (F.period !== 'all') {
+      const days = Math.round((Date.parse(R.to) - Date.parse(R.from)) / 864e5) + 1, pTo = App.addDays(R.from, -1), pFrom = App.addDays(R.from, -days);
+      const prev = X.fApply(all, F, { from: pFrom, to: pTo, ms: [] }).filter(x => x.type === 'out').reduce((a, x) => a + x.amount, 0);
+      if (prev) { const d = tot - prev; cmp = `<div style="margin-top:6px"><span class="delta ${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${E(Math.abs(d))}</span> <span class="muted">frente al periodo anterior (${E(prev)})</span></div>`; }
+    }
+    h += `<div class="card hero tap" data-go="dir:out"><div class="muted">Total gastado</div><div class="big">${E(tot)}</div><div class="muted">${exps.length} gasto${exps.length === 1 ? '' : 's'} · toca para verlos</div>${cmp}</div>`;
+    if (exps.length) {
+      // Por grupo (supercategoría)
+      const gk = X.supers().map(g => g.id).filter(id => exps.some(x => x.grp === id)).concat(exps.some(x => !x.grp) ? ['__none'] : []);
+      const ser = gk.map(k => ({ name: X.gInfo(k === '__none' ? null : k).name, color: X.gColor(k === '__none' ? null : k), values: R.ms.map(m => exps.filter(x => (x.grp || '__none') === k && App.monthOf(x.date) === m).reduce((a, x) => a + x.amount, 0)) }));
+      h += `<div class="card vzbox"><b>Por grupo</b>${X.groupRows(exps, '')}
+        ${R.ms.length > 1 ? `${X.legend(ser.map(x => [x.name, x.color]))}${X.stackSvg(lbl, ser, R.ms.map((m, i) => `${App.fmtMonth(m)}: ` + ser.map(x => `${x.name} ${E(x.values[i])}`).join(' · ')), R.ms.map(m => 'm:' + m))}
+        <div class="vztip muted">Pasa el dedo para ver cada mes · toca para ver sus gastos</div>` : ''}</div>`;
+      // Por categoría
+      const bc = {}; exps.forEach(x => { bc[x.category] = (bc[x.category] || 0) + x.amount; });
+      const cats = Object.keys(bc).sort((a, b) => bc[b] - bc[a]);
+      h += `<div class="card"><b>Por categoría</b>${X.hbarsHtml(cats.map(k => ({ k, go: 'c:' + k, label: `${App.category(k).emoji} ${App.category(k).name}`, v: Math.round(bc[k] * 100) / 100, note: Math.round(bc[k] / (tot || 1) * 100) + '%' })), bc[cats[0]])}</div>`;
+      // Por persona: lo que pagó cada uno y su parte
+      h += `<div class="card list"><b>Por persona</b>${ps.map(p => {
+        const paid = exps.filter(x => x.who === p.id).reduce((a, x) => a + x.amount, 0), part = exps.reduce((a, x) => a + ((L.expenseShares(x.raw).shares[p.id] || 0) / 100), 0);
+        return `<div class="item tap" data-go="who:${p.id}">${App.avatar(p, 1)}<div class="grow">${esc(p.name)}<div class="muted">Pagó ${E(paid)} · su parte ${E(part)}</div></div><span class="muted">›</span></div>`;
+      }).join('')}</div>`;
+      // Por mes
+      if (R.ms.length > 1) {
+        const v = R.ms.map(m => Math.round(exps.filter(x => App.monthOf(x.date) === m).reduce((a, x) => a + x.amount, 0) * 100) / 100);
+        h += `<div class="card vzbox"><b>Por mes</b>${X.barsSvg(lbl, [{ name: 'Gastos', color: 'var(--vzo)', values: v }], R.ms.map((m, i) => `${App.fmtMonth(m)}: ${E(v[i])}`), R.ms.map(m => 'm:' + m))}
+          <div class="vztip muted">Pasa el dedo para ver cada mes · toca para ver sus gastos</div></div>`;
+      }
+    } else h += `<div class="card empty">Sin gastos con estos filtros.</div>`;
+    view.innerHTML = h;
+    X.bindFilterBar(view, scope);
+    X.bindTips(view, go => X.drill(scope, go));
   }
 
   // ---------- Movimientos ----------
