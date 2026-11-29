@@ -72,7 +72,8 @@
 
   // Reparto del día: a quien lleve menos puntos en los últimos 14 días (según su parte), más lo que ya tenga hoy,
   // evitando que repita la tarea que hizo la última vez. Se puede retocar antes de empezar.
-  function assignDay(tasks, people, seed) {
+  // shuffle = true: reparto alternativo (para «Otro reparto»), con un poco de azar por tarea y persona.
+  function assignDay(tasks, people, shuffle) {
     const sh = shares(), today = App.today(), since = App.addDays(today, -14), load = {}, last = {};
     people.forEach(p => { load[p] = 0; });
     occs().forEach(o => {
@@ -80,15 +81,16 @@
       if (o.date === today && !o.skip && load[o.who] != null) load[o.who] += o.w || 1;
     });
     occs().filter(o => o.doneAt).sort((a, b) => a.date.localeCompare(b.date)).forEach(o => { last[o.chore] = doer(o); });
-    const rnd = seed ? (i => ((Math.sin(seed * 9301 + i * 49297) + 1) % 1)) : (() => 0);
-    return tasks.slice().sort((a, b) => (b.w - a.w) || a.chore.localeCompare(b.chore)).map((t, i) => {
+    const order = tasks.slice().sort((a, b) => (b.w - a.w) || a.chore.localeCompare(b.chore));
+    if (shuffle) order.sort((a, b) => (b.w - a.w) || (Math.random() - 0.5)); // mismo peso: orden al azar
+    return order.map(t => {
       const c = S.get(t.chore) || {};
       const cand = (c.people || []).filter(p => people.includes(p));
       const pool = cand.length ? cand : people;
       let best = pool[0], bestScore = Infinity;
       pool.forEach(p => {
         const share = sh[p] || 1 / people.length;
-        let score = (load[p] + t.w) / share + rnd(i + p.length) * t.w;
+        let score = (load[p] + t.w) / share + (shuffle ? Math.random() * t.w * 1.5 / share : 0);
         if (last[t.chore] === p && pool.length > 1) score += t.w / share * 1.2;
         if (score < bestScore - 1e-9) { bestScore = score; best = p; }
       });
@@ -107,7 +109,7 @@
     const rest = list.filter(x => !due.includes(x) && !inToday.has(x.c.id)).sort((a, b) => App.byOrder(a.c, b.c));
     const pick = {}; due.forEach(x => { pick[x.c.id] = true; });
     const who = {}; ps.forEach(p => { who[p.id] = true; });
-    let step = 1, plan = [], seed = 0;
+    let step = 1, plan = [];
     const m = App.sheet('<div id="startBox"></div>');
     const box = m.querySelector('#startBox');
     const hint = c => (App.extras && App.extras.choreHint ? App.extras.choreHint(c) : '');
@@ -128,7 +130,7 @@
       box.querySelector('#cancel').onclick = App.closeSheet;
       box.querySelector('#next').onclick = () => {
         const people = ps.filter(p => who[p.id]).map(p => p.id);
-        plan = assignDay(list.filter(x => pick[x.c.id]).map(x => ({ chore: x.c.id, w: x.c.weight || 1 })), people, seed);
+        plan = assignDay(list.filter(x => pick[x.c.id]).map(x => ({ chore: x.c.id, w: x.c.weight || 1 })), people);
         step = 2; draw2();
       };
     }
@@ -146,7 +148,26 @@
         t.who = people[(i + 1) % people.length].id; draw2();
       });
       box.querySelector('#back').onclick = () => { step = 1; draw1(); };
-      if (box.querySelector('#again')) box.querySelector('#again').onclick = () => { seed++; plan = assignDay(plan.map(t => ({ chore: t.chore, w: t.w })), people.map(p => p.id), seed); draw2(); };
+      // Otro reparto: mezcla de verdad. Se prueban muchos repartos al azar de estas tareas (respetando quién puede
+      // hacer cada una) y se queda el más equilibrado en puntos que cambie más cosas respecto al actual.
+      if (box.querySelector('#again')) box.querySelector('#again').onclick = () => {
+        const ids = people.map(p => p.id);
+        const gap = pl => { const tt = {}; ids.forEach(id => { tt[id] = 0; }); pl.forEach(t => { tt[t.who] += t.w; }); const v = Object.values(tt); return Math.max(...v) - Math.min(...v); };
+        const changes = pl => pl.filter((t, i) => t.who !== plan[i].who).length;
+        let best = null, bestScore = Infinity;
+        for (let k = 0; k < 200; k++) {
+          const cand = plan.map(t => {
+            const c = S.get(t.chore) || {}, ok = (c.people || []).filter(p => ids.includes(p)), pool = ok.length ? ok : ids;
+            return Object.assign({}, t, { who: pool[Math.floor(Math.random() * pool.length)] });
+          });
+          const ch = changes(cand);
+          if (!ch) continue;
+          const score = gap(cand) * 10 - ch + Math.random();
+          if (score < bestScore) { bestScore = score; best = cand; }
+        }
+        if (!best) { App.toast('Con estas tareas y personas no hay otro reparto posible'); return; }
+        plan = best; draw2();
+      };
       box.querySelector('#go').onclick = () => {
         S.putMany(plan.map(t => ({ kind: 'chorewk', data: { id: `ch-${t.chore}-${today}-${App.uid()}`, chore: t.chore, date: today, week: mon, w: t.w, who: t.who, started: true, createdAt: Date.now() } })));
         App.closeSheet();
