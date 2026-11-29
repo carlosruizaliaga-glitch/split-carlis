@@ -187,6 +187,9 @@
         plan = best; draw2();
       };
       box.querySelector('#go').onclick = () => {
+        const busy = new Set(occs().filter(o => o.date === today && !o.meal && !o.skip && !o.doneAt).map(o => o.chore));
+        const dup = plan.filter(t => busy.has(t.chore));
+        if (dup.length) { plan = plan.filter(t => !busy.has(t.chore)); App.toast(`Ya estaba${dup.length === 1 ? '' : 'n'} en marcha: ${dup.map(t => (S.get(t.chore) || {}).name).join(', ')}`); if (!plan.length) { App.closeSheet(); return; } }
         S.putMany(plan.map(t => ({ kind: 'chorewk', data: { id: `ch-${t.chore}-${today}-${App.uid()}`, chore: t.chore, date: today, week: mon, w: t.w, who: t.who, plus: t.plus && t.plus.length ? t.plus : [], started: true, createdAt: Date.now() } })));
         App.closeSheet();
         App.toast(`▶️ ${plan.length} tarea${plan.length === 1 ? '' : 's'} en marcha. ¡Ánimo!`);
@@ -459,13 +462,15 @@
       ${r ? `<div class="alert ok tap" id="goRecipe" style="margin-top:12px"><div class="emoji">${esc(r.emoji)}</div><div class="grow"><b>${esc(r.name)}</b><div class="muted">${esc(App.mealDef(m.meal).name)} · ${m.servings || 2} personas</div></div><span class="muted">Ver receta ›</span></div>` : ''}
       ${c.link === 'shop' ? `<div class="alert ok tap" id="goShop" style="margin-top:12px"><div class="emoji">🛒</div><div class="grow"><b>Lista de la compra</b><div class="muted">Se marca sola al «Terminar compra»</div></div><span class="muted">Ir ›</span></div>` : ''}
       ${o.doneAt ? '' : `<label>Le toca a</label><div class="seg">${ps.map(p => `<button data-who="${p.id}" class="${team(o).length === 1 && p.id === o.who ? 'on' : ''}">${esc(p.name)}</button>`).join('')}${ps.length > 1 ? `<button data-who="*" class="${team(o).length > 1 ? 'on' : ''}">👥 ${ps.length > 2 ? 'Todos' : 'Los dos'}</button>` : ''}</div>`}
+      ${o.meal ? '' : `<label>Tarea</label><select id="kind">${chores().slice().sort((a, b) => a.name.localeCompare(b.name, 'es')).map(x => `<option value="${x.id}" ${x.id === o.chore ? 'selected' : ''}>${esc(x.emoji)} ${esc(x.name)} · ${x.weight || 1} pts</option>`).join('')}</select>`}
       <label>Día</label><select id="day" ${o.meal ? 'disabled' : ''}>${dates.map((d, i) => `<option value="${d}" ${d === o.date ? 'selected' : ''}>${DAY_NAMES[i]} ${esc(fmtShort(d))}</option>`).join('')}</select>
       ${o.meal ? '<div class="muted" style="margin-top:4px">El día lo marca el menú.</div>' : ''}
       ${o.doneAt ? `<label>La hizo</label><div class="seg">${ps.map(p => `<button data-by="${p.id}" class="${doers(o).length === 1 && p.id === doer(o) ? 'on' : ''}">${esc(p.name)}</button>`).join('')}${ps.length > 1 ? `<button data-by="*" class="${doers(o).length > 1 ? 'on' : ''}">👥 Juntos</button>` : ''}</div>
         ${doers(o).length > 1 ? `<div class="muted" style="margin-top:4px">Puntos a medias: ${fpt(share(o, doers(o)))} para cada uno.</div>` : ''}` : ''}
       <div class="btnrow" style="margin-top:14px">${o.doneAt ? '<button id="undo">↩️ No está hecha</button>' : `<button class="primary" id="done">✓ Hecha${team(o).length > 1 ? ' (juntos)' : ''}</button><button id="doneOther">✓ La hizo otro/a</button>`}</div>
       ${!o.doneAt && ps.length > 1 && team(o).length === 1 ? '<button class="block" id="doneBoth" style="margin-top:8px">👥 La hicimos juntos (puntos a medias)</button>' : ''}
-      <div class="actions"><button id="skip">${o.skip ? '↩️ Volver a ponerla' : '⏭️ Saltar esta vez'}</button><button id="edit">✏️ Editar tarea</button><button id="cancel">Cerrar</button></div>`);
+      <div class="actions"><button id="skip">${o.skip ? '↩️ Volver a ponerla' : '⏭️ Saltar esta vez'}</button><button id="edit">✏️ Editar tarea</button><button id="cancel">Cerrar</button></div>
+      ${o.meal ? '<div class="muted center" style="margin-top:8px;font-size:12px">Viene del menú: para quitarla, cambia o quita la comida del menú.</div>' : '<button class="block danger" id="del" style="margin-top:8px">🗑️ Quitar de la lista</button>'}`);
     const $ = s => sh.querySelector(s);
     const upd = patch => S.put('chorewk', Object.assign({}, S.get(o.id) || o, patch));
     const allIds = ps.map(p => p.id);
@@ -481,6 +486,16 @@
     });
     if ($('#doneBoth')) $('#doneBoth').onclick = () => { App.closeSheet(); setDone(o, true, o.who, allIds.filter(id => id !== o.who)); };
     $('#day').onchange = () => upd({ date: $('#day').value });
+    if ($('#kind')) $('#kind').onchange = () => {
+      const nc = S.get($('#kind').value); if (!nc) return;
+      upd({ chore: nc.id, w: nc.weight || 1 });
+      App.closeSheet(); App.toast(`Cambiada por ${nc.name}`);
+    };
+    if ($('#del')) $('#del').onclick = () => {
+      const cur = S.get(o.id) || o;
+      App.closeSheet(); S.remove('chorewk', cur);
+      App.toast(`🗑️ ${c.name}: quitada de la lista`, { undo: () => S.put('chorewk', cur) });
+    };
     if ($('#done')) $('#done').onclick = () => { App.closeSheet(); setDone(o, true); };
     if ($('#doneOther')) $('#doneOther').onclick = () => { const other = ps.find(p => p.id !== o.who) || ps[0]; App.closeSheet(); setDone(o, true, other.id); };
     if ($('#undo')) $('#undo').onclick = () => { App.closeSheet(); setDone(o, false); };
