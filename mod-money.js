@@ -63,8 +63,26 @@
   }
   // Estado de un recibo en un mes: done (apuntado), skip, due (toca y falta el importe), soon (aún no ha llegado el día).
   // Apuntes de un recibo cuya fecha cae en el mes m (txn de la común o gasto de Split).
+  // El mes «del recibo» de un apunte: el que dice su id (bill-<recibo>-2026-11…), aunque lo cobraran el 29 del mes anterior.
+  const periodOf = r => { const x = /-(\d{4}-\d{2})(?:-[a-z0-9]+)?$/.exec(r.id || ''); return x ? x[1] : App.monthOf(r.date); };
   const recordsOf = (b, m) => (b.account === COMMON ? txns().filter(t => t.bill === b.id) : App.expenses().filter(e => e.recurring === b.id))
-    .filter(r => !m || App.monthOf(r.date) === m);
+    .filter(r => !m || periodOf(r) === m).sort((a, c) => a.date.localeCompare(c.date));
+  // Recibos apuntados más de una vez en el mismo mes (lo normal es que sea un duplicado).
+  function billDups(m) {
+    return bills().map(b => ({ b, recs: recordsOf(b, m) })).filter(x => x.recs.length > 1);
+  }
+  function dupAlert(m) {
+    const d = billDups(m);
+    return d.map(({ b, recs }) => `<div class="alert" style="margin-bottom:10px"><div class="emoji">⚠️</div><div class="grow"><b>${esc(b.name)} está apuntado ${recs.length} veces en ${esc(monthName(m).split(' ')[0].toLowerCase())}</b>
+      <div class="muted">Seguramente sobra uno. Quita el que no sea:</div>
+      ${recs.map(r => `<div class="row" style="margin-top:6px"><span class="grow">${esc(App.fmtDate(r.date))} · ${euros(r.currency ? expEur(r) : r.amount)}</span><button class="small" data-dupdel="${r.id}">Quitar este</button></div>`).join('')}</div></div>`).join('');
+  }
+  function bindDups(root) {
+    root.querySelectorAll('[data-dupdel]').forEach(el => el.onclick = () => {
+      const r = S.get(el.dataset.dupdel); if (!r) return;
+      App.removeWithUndo(r.bill ? 'txn' : 'expense', r, 'Apunte repetido quitado');
+    });
+  }
   function billStatus(b, m) {
     const id = billRecId(b, m), date = dayOf(m, b.day), today = App.today();
     const rec = recordsOf(b, m)[0];
@@ -123,7 +141,7 @@
     txns().filter(t => t.bill && !S.get(t.bill)).forEach(t => {
       const nb = live.find(b => b.account === COMMON && norm(b.name) === norm(t.description));
       if (!nb) return;
-      const m = App.monthOf(t.date), bp = billPatch[nb.id] = billPatch[nb.id] || Object.assign({}, nb);
+      const m = periodOf(t), bp = billPatch[nb.id] = billPatch[nb.id] || Object.assign({}, nb);
       // Si el nuevo ya tiene su propio apunte ese mes, el viejo sobra (sería doble).
       if (recordsOf(nb, m).some(x => x.id !== t.id && S.get(x.bill))) return;
       out.push({ kind: 'txn', data: Object.assign({}, t, { bill: nb.id }) });
@@ -323,10 +341,11 @@
       const rows = list.filter(b => b.active !== false && dueIn(b, m)).map(b => ({ b, s: billStatus(b, m) }));
       const tot = r2(rows.reduce((a, x) => a + (x.s.st === 'skip' ? 0 : x.s.amount || 0), 0));
       const due = rows.filter(x => x.s.st === 'due');
+      h += dupAlert(m);
       h += `<div class="card"><div class="hhead"><span class="grow">🗓️ ${esc(monthName(m))}</span><b>${euros(tot)}</b></div>
         ${due.length ? `<div class="alert"><div class="emoji">⏳</div><div class="grow"><b>${due.length} por confirmar</b><div class="muted">Pon el importe real cuando llegue el recibo</div></div></div>` : ''}
-        <div class="list tight">${rows.map(({ b, s }) => `<div class="item tap" data-bs="${b.id}"><div class="daynum">${+s.date.slice(8)}</div><div class="emoji">${esc(b.emoji || catOf(b.category).emoji)}</div>
-          <div class="grow"><div class="ellipsis">${esc(b.name)}</div><div class="muted ellipsis">${accName(b.account, b)}${freqText(b) ? ' · ' + freqText(b).toLowerCase() : ''}${b.variable ? ' · variable' : ''}</div></div>
+        <div class="list tight">${rows.map(({ b, s }) => `<div class="item tap" data-bs="${b.id}"><div class="daynum">${App.monthOf(s.date) === m ? +s.date.slice(8) : b.day}</div><div class="emoji">${esc(b.emoji || catOf(b.category).emoji)}</div>
+          <div class="grow"><div class="ellipsis">${esc(b.name)}</div><div class="muted ellipsis">${s.st === 'done' && App.monthOf(s.date) !== m ? `cobrado el ${esc(App.fmtDate(s.date))} · ` : ''}${accName(b.account, b)}${freqText(b) ? ' · ' + freqText(b).toLowerCase() : ''}${b.variable ? ' · variable' : ''}</div></div>
           <div style="text-align:right"><b>${s.st === 'skip' ? '—' : (s.st !== 'done' && b.variable ? '≈ ' : '') + euros(s.amount || 0)}</b>
           <div>${s.st === 'done' ? '<span class="pill pos">✓ apuntado</span>' : s.st === 'skip' ? '<span class="pill zero">saltado</span>' : s.st === 'due' ? '<span class="pill neg">confirmar</span>' : '<span class="pill zero">pendiente</span>'}</div></div></div>`).join('') || '<div class="muted" style="padding:8px">Ningún recibo este mes.</div>'}</div></div>`;
       const off = list.filter(b => b.active === false);
@@ -344,6 +363,7 @@
     if (view.querySelector('#addBill')) view.querySelector('#addBill').onclick = () => openBill(null);
     if (view.querySelector('#quickBills')) view.querySelector('#quickBills').onclick = openQuickBills;
     view.querySelectorAll('[data-bs]').forEach(el => el.onclick = () => openBillMonth(S.get(el.dataset.bs), m));
+    bindDups(view);
     view.querySelectorAll('[data-be]').forEach(el => el.onclick = () => openBill(S.get(el.dataset.be)));
     App.fabAction = () => openBill(null);
   }
@@ -488,8 +508,10 @@
       Object.assign(b, { name: $('#nm').value.trim(), category: $('#cat').value, emoji: catOf($('#cat').value).emoji, amount: r2(amt), day, every: +$('#every').value || 1, from: $('#from').value, active: $('#act').checked });
       const changes = [{ kind: 'bill', data: b }], cur = App.monthOf(App.today());
       let upd = 0;
+      const prevDay = (S.get(b.id) || {}).day;
       if (!isNew) recordsOf(S.get(b.id) || b, cur).forEach(r => {
-        const patch = { description: b.name, category: b.category, date: dayOf(cur, b.day) };
+        const patch = { description: b.name, category: b.category };
+        if (prevDay !== b.day) patch.date = dayOf(cur, b.day);
         if (!b.variable) patch.amount = b.amount;
         changes.push({ kind: b.account === COMMON || r.bill ? 'txn' : 'expense', data: Object.assign({}, r, patch) }); upd++;
       });
@@ -503,7 +525,7 @@
     };
     if ($('#del')) $('#del').onclick = async () => {
       const cur = App.monthOf(App.today()), live = S.get(b.id) || b;
-      const recs = recordsOf(live).filter(r => App.monthOf(r.date) >= cur), kind = live.account === COMMON ? 'txn' : 'expense';
+      const recs = recordsOf(live).filter(r => periodOf(r) >= cur), kind = live.account === COMMON ? 'txn' : 'expense';
       if (!await App.confirmDelete(`¿Eliminar «${b.name}»?${recs.length ? ` También se quita${recs.length === 1 ? '' : 'n'} ${recs.length === 1 ? 'su apunte' : 'sus ' + recs.length + ' apuntes'} de este mes (${euros(recs.reduce((a, r) => a + (r.currency ? expEur(r) : r.amount), 0))}).` : ''} Lo de meses anteriores se queda.`)) return;
       App.closeSheet();
       S.putMany([{ kind: 'bill', data: live, deleted: true }].concat(recs.map(r => ({ kind, data: r, deleted: true }))));
@@ -569,6 +591,7 @@
     const fore = r2(bal + pend.inc - pend.out);
     let h = `<div class="card hero"><div class="muted">Saldo de la cuenta común</div><div class="big ${bal < 0 ? 'neg' : ''}">${euros(bal)}</div>
       <div class="muted">Previsto a fin de mes: <b class="${fore < 0 ? 'neg' : ''}">${euros(fore)}</b>${pend.out || pend.inc ? ` (${pend.inc ? '+' + euros(pend.inc) + ' aportaciones' : ''}${pend.inc && pend.out ? ', ' : ''}${pend.out ? '−' + euros(pend.out) + ' recibos' : ''})` : ''}</div>
+      ${txns().some(t => t.date < c.startDate) ? `<div class="muted tap" id="sinceBtn" style="font-size:12px;margin-top:6px">Contando desde el ${esc(App.fmtDate(c.startDate))} con ${euros(c.startBalance || 0)}: lo anterior no suma al saldo · <u>cambiar</u></div>` : ''}
       ${fore < 0 ? '<div class="alert" style="margin-top:8px;text-align:left"><div class="emoji">⚠️</div><div class="grow"><b>No llega a fin de mes</b><div class="muted">Haría falta una aportación extra</div></div></div>' : ''}</div>`;
     // Aportaciones de este mes por persona
     if (isCur) {
@@ -583,6 +606,7 @@
       if (pb.length) h += `<div class="card"><div class="hhead"><span class="grow">🧾 Recibos por pasar</span><span class="muted">${euros(pend.out)}</span></div>
         ${pb.map(x => `<div class="item tap" data-pb="${x.bill.id}"><div class="daynum">${+x.date.slice(8)}</div><div class="emoji">${esc(x.bill.emoji || '🧾')}</div><div class="grow">${esc(x.bill.name)}${x.st === 'due' ? ' <span class="pill neg">confirmar</span>' : ''}</div><span>${x.bill.variable ? '≈ ' : ''}${euros(x.amount)}</span></div>`).join('')}</div>`;
     }
+    h += isCur ? dupAlert(m) : '';
     h += `<div class="btnrow" style="margin:4px 0 8px"><button class="small" id="impC">⬆️ Importar CSV del banco</button><button class="small" id="expC">⬇️ Exportar CSV</button></div>`;
     h += monthNav(m, 'c');
     h += `<div class="muted center">Entradas ${euros(inM)} · Salidas ${euros(outM)}</div>`;
@@ -595,32 +619,49 @@
     view.innerHTML = h;
     bindMonthNav(view, d => { cMonth = d ? addMonths(cMonth, d) : App.monthOf(App.today()); });
     if (view.querySelector('#cfgBtn')) view.querySelector('#cfgBtn').onclick = openCommonSetup;
+    if (view.querySelector('#sinceBtn')) view.querySelector('#sinceBtn').onclick = openCommonSetup;
+    bindDups(view);
     view.querySelector('#impC').onclick = () => openImport('common');
     view.querySelector('#expC').onclick = () => exportMoves('common');
     if (view.querySelector('#addIn')) view.querySelector('#addIn').onclick = () => openTxn(null, 'in');
     view.querySelectorAll('[data-tx]').forEach(el => el.onclick = () => { const t = S.get(el.dataset.tx); if (t && t.viaOf && S.get(t.viaOf)) { App.toast('Va unida a su recibo: cambia el recibo o su gasto'); openTxn(S.get(t.viaOf)); } else openTxn(t); });
     view.querySelectorAll('[data-pb]').forEach(el => el.onclick = () => openBillMonth(S.get(el.dataset.pb), App.monthOf(App.today())));
   }
+  // Primer día del primer mes con movimientos o aportaciones (para proponer desde cuándo contar).
+  const firstMoveDay = () => { const d = txns().map(t => t.date).sort()[0]; return (d ? App.monthOf(d) : App.monthOf(App.today())) + '-01'; };
   function openCommonSetup() {
     const c = cfg(), ps = App.people(), cur = App.monthOf(App.today());
     const sh = App.sheet(`<h3>🏦 Cuenta común</h3>
-      <label>Saldo de la cuenta hoy (€)</label><input id="bal" type="text" inputmode="decimal" autocomplete="off" class="amount-input" value="${c.startDate ? String(commonBalance()).replace('.', ',') : ''}" placeholder="0">
-      <div class="muted" style="font-size:12px;margin-top:4px">Lo que pone el banco ahora. Si lo cambias, la app ajusta el punto de partida.</div>
+      <label>Empezar a contar el saldo el día</label><input id="sd" type="date" value="${esc(c.startDate || firstMoveDay())}">
+      <label>Saldo que había ese día, antes de sus movimientos (€)</label><input id="sb" type="text" inputmode="decimal" autocomplete="off" class="amount-input" value="${String(c.startBalance || 0).replace('.', ',')}" placeholder="0">
+      <div class="note" id="balHint" style="margin-top:6px"></div>
+      <div class="row" style="margin-top:6px"><span class="grow muted" style="font-size:13px">…o pon lo que dice hoy el banco y se calcula solo</span><input id="today" type="text" inputmode="decimal" autocomplete="off" style="width:110px;text-align:right" placeholder="€ hoy"></div>
+      <div class="muted" style="font-size:12px;margin-top:4px">Al importar el CSV del banco se ajusta solo.</div>
       <label>Aportación fija al mes</label>${ps.map(p => `<div class="row" style="margin-top:6px">${App.avatar(p, 1)}<span class="grow">${esc(p.name)}</span><input data-ct="${p.id}" type="text" inputmode="decimal" autocomplete="off" style="width:110px;text-align:right" value="${(c.contrib || {})[p.id] || ''}" placeholder="0 €"></div>`).join('')}
       <div class="row" style="margin-top:8px"><span class="grow">Día de la aportación</span><input id="cday" type="text" inputmode="numeric" autocomplete="off" style="width:70px;text-align:right" value="${c.contribDay || 1}"></div>
       <label>Las aportaciones fijas empiezan</label><select id="cfrom">${[0, 1].map(k => addMonths(cur, k)).map(m => `<option value="${m}" ${m === (c.contribFrom || cur) ? 'selected' : ''}>${esc(monthName(m))}</option>`).join('')}</select>
       <div class="muted" style="font-size:12px;margin-top:4px">Se apuntan solas ese día. Si un mes alguien mete otra cantidad, edítala o añade una aportación suelta.</div>
       <div class="actions"><button id="cancel">Cancelar</button><button class="primary" id="ok">Guardar</button></div>`);
     const $ = x => sh.querySelector(x);
+    // Saldo de hoy con el día y el saldo de partida elegidos.
+    const balWith = (sd, sb) => r2(txns().filter(t => t.date >= sd && t.date <= App.today()).reduce((a, t) => a + (t.type === 'in' ? t.amount : -t.amount), sb));
+    const hint = () => {
+      const sd = $('#sd').value || App.today(), n = txns().filter(t => t.date >= sd && t.date <= App.today()).length;
+      $('#balHint').innerHTML = `Saldo hoy: <b>${euros(balWith(sd, App.num($('#sb').value) || 0))}</b> · cuenta ${n} movimiento${n === 1 ? '' : 's'} desde el ${esc(App.fmtDate(sd))}`;
+    };
+    $('#sd').oninput = hint; $('#sb').oninput = hint; hint();
+    $('#today').oninput = () => {
+      if ($('#today').value.trim() === '') return;
+      const want = App.num($('#today').value) || 0, sd = $('#sd').value || App.today();
+      $('#sb').value = String(r2(want - balWith(sd, 0))).replace('.', ','); hint();
+    };
     $('#cancel').onclick = App.closeSheet;
     $('#ok').onclick = () => {
       const contrib = {}; sh.querySelectorAll('[data-ct]').forEach(i => { const v = App.num(i.value); if (v > 0) contrib[i.dataset.ct] = r2(v); });
       const day = Math.round(App.num($('#cday').value) || 1);
       if (!(day >= 1 && day <= 28)) { App.toast('El día tiene que ser del 1 al 28'); return; }
       const patch = { contrib, contribDay: day, contribFrom: $('#cfrom').value };
-      const want = App.num($('#bal').value) || 0, today = App.today();
-      if (!c.startDate) Object.assign(patch, { startDate: today, startBalance: r2(want - txns().filter(t => t.date === today).reduce((a, t) => a + (t.type === 'in' ? t.amount : -t.amount), 0)) });
-      else if (Math.abs(want - commonBalance()) > 0.004) patch.startBalance = r2((c.startBalance || 0) + want - commonBalance());
+      Object.assign(patch, { startDate: $('#sd').value || App.today(), startBalance: r2(App.num($('#sb').value) || 0) });
       putCfg(patch); App.closeSheet(); App.toast('Cuenta común guardada');
     };
   }
