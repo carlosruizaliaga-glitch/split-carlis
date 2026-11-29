@@ -114,9 +114,16 @@
     const ps = App.people(), today = App.today(), mon = App.mondayOf(today);
     const todayList = occs().filter(o => o.date === today && !o.meal && !o.skip);
     const inToday = new Set(todayList.filter(o => !o.doneAt).map(o => o.chore));
-    const list = chores().filter(c => !c.link && c.active !== false).map(c => ({ c, d: dueInfo(c) }));
-    const due = list.filter(x => x.d.due && !x.d.never && !inToday.has(x.c.id)).sort((a, b) => b.d.ratio - a.d.ratio);
-    const rest = list.filter(x => !due.includes(x) && !inToday.has(x.c.id)).sort((a, b) => App.byOrder(a.c, b.c));
+    const list = chores().filter(c => c.active !== false).map(c => ({ c, d: dueInfo(c) }));
+    const due = list.filter(x => !x.c.link && x.d.due && !x.d.never && !inToday.has(x.c.id)).sort((a, b) => b.d.ratio - a.d.ratio);
+    const linked = list.filter(x => x.c.link && !inToday.has(x.c.id)).sort((a, b) => App.byOrder(a.c, b.c));
+    const rest = list.filter(x => !x.c.link && !due.includes(x) && !inToday.has(x.c.id)).sort((a, b) => App.byOrder(a.c, b.c));
+    const linkText = c => {
+      if (c.link === 'shop') { const so = shopOccThisWeek(), n = App.shopItems().filter(i => !i.checked).length;
+        return (so && so.doneAt ? 'ya hecha esta semana · ' : '') + `${n} en la lista · se marca sola al terminar la compra`; }
+      const ms = App.meals().filter(m => m.date === today && m.recipe && (c.cookMeals || ['comida', 'cena']).includes(m.meal));
+      return ms.length ? `en el menú de hoy: ${ms.map(m => App.mealDef(m.meal).name.toLowerCase()).join(', ')} (ya son tarea)` : 'hoy no hay nada en el menú';
+    };
     const pick = {}; due.forEach(x => { pick[x.c.id] = true; });
     const who = {}; ps.forEach(p => { who[p.id] = true; });
     let step = 1, plan = [];
@@ -125,7 +132,7 @@
     const hint = c => (App.extras && App.extras.choreHint ? App.extras.choreHint(c) : '');
     const row = x => `<label class="item check"><input type="checkbox" data-sc="${x.c.id}" ${pick[x.c.id] ? 'checked' : ''}>
       <div class="emoji">${esc(x.c.emoji)}</div><div class="grow"><div class="ellipsis">${esc(x.c.name)}</div>
-      <div class="muted ellipsis">${esc(dueText(x.d))}${hint(x.c) ? ' · ' + hint(x.c) : ''}</div></div><span class="ptspill">${x.c.weight || 1}</span></label>`;
+      <div class="muted ellipsis">${esc(x.c.link ? linkText(x.c) : dueText(x.d))}${hint(x.c) ? ' · ' + hint(x.c) : ''}</div></div><span class="ptspill">${x.c.weight || 1}</span></label>`;
     function draw1() {
       const sel = list.filter(x => pick[x.c.id]), pts = sel.reduce((a, x) => a + (x.c.weight || 1), 0);
       box.innerHTML = `<h3>▶️ Empezar tareas</h3>
@@ -133,6 +140,7 @@
         ${inToday.size ? `<div class="note">Hoy ya hay ${inToday.size} tarea${inToday.size === 1 ? '' : 's'} en marcha; aquí añades más.</div>` : ''}
         ${due.length ? `<div class="section-label">⭐ Tocan (según su frecuencia)</div><div class="list tight">${due.map(row).join('')}</div>` : ''}
         <div class="section-label">${due.length ? 'Otras' : 'Elige las de ahora'}</div><div class="list tight">${rest.map(row).join('')}</div>
+        ${linked.length ? `<div class="section-label">🛒 Compra y cocina (a mano)</div><div class="list tight">${linked.map(row).join('')}</div>` : ''}
         <div class="totalbar"><div class="grow"><b>${sel.length} tarea${sel.length === 1 ? '' : 's'}</b><div class="muted">${pts} puntos</div></div>
           <button id="cancel">Cancelar</button><button class="primary" id="next" ${sel.length && Object.values(who).some(Boolean) ? '' : 'disabled'}>Repartir ›</button></div>`;
       box.querySelectorAll('[data-who]').forEach(b => b.onclick = () => { who[b.dataset.who] = !who[b.dataset.who]; draw1(); });
@@ -297,8 +305,10 @@
     const shop = chores().find(c => c.link === 'shop' && c.active !== false);
     if (!shop) return;
     const monday = App.mondayOf(date || App.today());
-    const o = occs().find(x => x.week === monday && x.chore === shop.id && !x.doneAt);
-    if (o) S.put('chorewk', Object.assign({}, o, { doneAt: Date.now(), doneBy: by }));
+    const d0 = date || App.today();
+    const pend = occs().filter(x => x.week === monday && x.chore === shop.id && !x.doneAt && !x.skip).sort((a, b) => (b.date === d0) - (a.date === d0));
+    const o = pend[0];
+    if (o) S.put('chorewk', Object.assign({}, o, { doneAt: Date.now(), doneBy: by, doneWith: team(o).includes(by) ? team(o).filter(x => x !== by) : [] }));
     else if (!occs().some(x => x.week === monday && x.chore === shop.id)) {
       const d = date || App.today();
       S.put('chorewk', { id: occId(shop.id, d), chore: shop.id, date: d, week: monday, w: shop.weight || 1, who: by, doneAt: Date.now(), doneBy: by });
