@@ -767,5 +767,5 @@
     root.querySelectorAll('[data-hb]').forEach(el => el.onclick = ev => { ev.stopPropagation(); openBillMonth(S.get(el.dataset.hb), App.monthOf(App.today())); });
   }
 
-  App.money = { homeCard, bindHome, runAuto, openTxn, openBill, openBillMonth, commonBalance, spentByCat, cfg };
+  App.cuentas = { homeCard, bindHome, runAuto, openTxn, openBill, openBillMonth, commonBalance, spentByCat, cfg };
 })();
