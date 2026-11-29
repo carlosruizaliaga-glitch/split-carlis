@@ -281,6 +281,11 @@
     .hbar.on { background: var(--raise); } .hbar .hl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .hbar .ht { height: 10px; background: var(--raise); border-radius: 5px; overflow: hidden; } .hbar .ht i { display: block; height: 100%; background: var(--vzi); border-radius: 5px; }
     .hbar em { font-style: normal; color: var(--muted); font-size: 12px; text-align: right; }
+    .fbar { margin: 4px 0 6px; } .fbar .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .fbar .chips::-webkit-scrollbar { display: none; } .fbar .chips button { flex: none; }
+    .fchips { margin-top: 6px; } .fmonth { margin-top: 6px; }
+    .golink { color: var(--accent); font-weight: 700; white-space: nowrap; cursor: pointer; }
+    .mhead { margin: 14px 4px 2px; font-size: 14px; }
+    .hbar.tap:active, .savrow .tap:active { background: var(--raise); }
     .vztab { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; } .vztab th, .vztab td { text-align: right; padding: 5px 4px; border-top: 1px solid var(--line); } .vztab th:first-child, .vztab td:first-child { text-align: left; }
     .improw { padding: 10px 0; border-bottom: 1px solid var(--line); } .improw.off > :not(:first-child) { opacity: .4; } .improw.off b { opacity: .5; }
     .improw input[type=checkbox] { width: 22px; height: 22px; flex: none; } .improw select { margin-top: 6px; } .improw select.need { border: 1.5px solid var(--neg); }
@@ -354,11 +359,11 @@
     .scanbtn { width: 46px; height: 48px; padding: 0; font-size: 20px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); flex: none; }
     .startcard .bar { margin-top: 10px; }
   </style>
-  <script src="look.js?v=40"></script>
+  <script src="look.js?v=41"></script>
 </head>
 <body class="noapp">
   <header>
-    <img src="cats-wide.jpg?v=40" alt="Monchi y Hierba" class="cats">
+    <img src="cats-wide.jpg?v=41" alt="Monchi y Hierba" class="cats">
     <div><h1 id="title">Split Carlis</h1><div class="sub" id="subtitle"></div></div>
     <button id="syncBtn" aria-label="Sincronizar"><span class="dot" id="syncDot"></span><span id="syncTxt"></span></button>
     <button id="setBtn" aria-label="Ajustes">⚙️</button>
@@ -367,23 +372,23 @@
   <main id="view"></main>
   <button class="fab" id="fab" aria-label="Añadir" hidden>+</button>
   <nav class="tabs" id="nav"></nav>
-  <script src="logic.js?v=40"></script>
-  <script src="shoplogic.js?v=40"></script>
-  <script src="store.js?v=40"></script>
-  <script src="defaults.js?v=40"></script>
-  <script src="catalog.js?v=40"></script>
-  <script src="core.js?v=40"></script>
-  <script src="mod-home.js?v=40"></script>
-  <script src="mod-split.js?v=40"></script>
-  <script src="mod-menu.js?v=40"></script>
-  <script src="mod-shop.js?v=40"></script>
-  <script src="mod-pantry.js?v=40"></script>
-  <script src="mod-chores.js?v=40"></script>
-  <script src="mod-auto.js?v=40"></script>
-  <script src="mod-extras.js?v=40"></script>
-  <script src="mod-money.js?v=40"></script>
-  <script src="mod-edit.js?v=40"></script>
-  <script src="mod-settings.js?v=40"></script>
-  <script src="app.js?v=40"></script>
+  <script src="logic.js?v=41"></script>
+  <script src="shoplogic.js?v=41"></script>
+  <script src="store.js?v=41"></script>
+  <script src="defaults.js?v=41"></script>
+  <script src="catalog.js?v=41"></script>
+  <script src="core.js?v=41"></script>
+  <script src="mod-home.js?v=41"></script>
+  <script src="mod-split.js?v=41"></script>
+  <script src="mod-menu.js?v=41"></script>
+  <script src="mod-shop.js?v=41"></script>
+  <script src="mod-pantry.js?v=41"></script>
+  <script src="mod-chores.js?v=41"></script>
+  <script src="mod-auto.js?v=41"></script>
+  <script src="mod-extras.js?v=41"></script>
+  <script src="mod-money.js?v=41"></script>
+  <script src="mod-edit.js?v=41"></script>
+  <script src="mod-settings.js?v=41"></script>
+  <script src="app.js?v=41"></script>
 </body>
 </html>
