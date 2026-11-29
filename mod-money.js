@@ -30,7 +30,8 @@
   function monthMoves(m) {
     const skip = new Set(cfg().skipGroups || []);
     const out = [];
-    App.expenses().filter(e => App.monthOf(e.date) === m && !skip.has(e.group)).forEach(e => out.push({ src: 'split', id: e.id, date: e.date, amount: expEur(e), category: e.category, desc: e.description, who: e.paidBy, ref: e }));
+    // toCommon: gasto de Split que en realidad fue meter dinero en la común (ya cuenta allí, no se suma dos veces).
+    App.expenses().filter(e => App.monthOf(e.date) === m && !skip.has(e.group) && !e.toCommon).forEach(e => out.push({ src: 'split', id: e.id, date: e.date, amount: expEur(e), category: e.category, desc: e.description, who: e.paidBy, ref: e }));
     txns().filter(t => t.type === 'out' && App.monthOf(t.date) === m).forEach(t => out.push({ src: 'common', id: t.id, date: t.date, amount: t.amount, category: t.category, desc: t.description, who: COMMON, ref: t }));
     return out.sort((a, b) => b.date.localeCompare(a.date));
   }
@@ -1422,6 +1423,8 @@
     const learned = [];
     all.filter(it => it.how === 'tú').forEach(it => {
       const k = merchantKey(it.desc); if (!k || k.length < 3) return;
+      // Conceptos genéricos (traspasos, transferencias, bizums…) no sirven como regla: cada uno es distinto.
+      if (/^(TRASPASO|TRANSFERENCIA|INTERNACIONAL|BIZUM|INGRESO|DEVOLUCION|REINTEGRO|INTERNO|RECIBO PAYPAL|PAYPAL)/.test(k) || /^(TRASPASO|TRANSFERENCIA|BIZUM|INGRESO|DEVOLUCION)/.test(norm(it.desc))) return;
       if (it.type === 'out' && it.category && it.category !== it.cl0.category) learned.push({ k, cat: it.category, type: 'out' });
       if (it.type === 'in' && acc === 'common' && it.person !== it.cl0.person) learned.push({ k, person: it.person, type: 'in' });
     });
