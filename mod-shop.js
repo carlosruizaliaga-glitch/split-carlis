@@ -60,9 +60,12 @@
     const inCart = checked.reduce((a, i) => a + (itemCost(i, pById, store) || 0), 0);
 
     const so = App.modules.chores && App.modules.chores.shopOccThisWeek();
+    const ss = !so && App.modules.chores && App.modules.chores.shopSuggestion();
     let h = `${so ? `<div class="alert ${so.doneAt ? 'ok' : ''} tap" id="shopTask" style="margin-top:4px">${App.avatar(App.person(so.doneAt ? so.doneBy || so.who : so.who), 1)}
         <div class="grow">${so.doneAt ? `<b>Compra de la semana hecha</b> por ${esc(App.person(so.doneBy || so.who).name)}` : `La compra de esta semana le toca a <b>${esc(App.person(so.who).name)}</b>`}
-        <div class="muted">Tarea del hogar · +${so.w || 1} pts · se marca sola al terminar la compra</div></div><span class="muted">›</span></div>` : ''}
+        <div class="muted">Tarea del hogar · +${so.w || 1} pts · se marca sola al terminar la compra</div></div><span class="muted">›</span></div>`
+      : ss ? `<div class="alert" style="margin-top:4px">${App.avatar(App.person(ss.who), 1)}<div class="grow">Esta semana la compra le tocaría a <b>${esc(App.person(ss.who).name)}</b>
+        <div class="muted">Va por detrás en puntos · +${ss.w} pts al terminarla</div></div></div>` : ''}
     <div class="card">
       <div class="section-label" style="margin-top:0">Comprando en</div>
       <div class="chips scroll-x">${App.stores().map(s => `<button data-store="${s.id}" class="${store && s.id === store.id ? 'on' : ''}">${App.storeDot(s)} ${esc(s.name)}</button>`).join('')}</div>
@@ -77,7 +80,7 @@
       ${items.length ? '<button class="ghost block small" id="tplToggle">Ocultar plantillas</button>' : ''}`}
     </div>
     ${essentialsCard()}
-    <div class="addbox"><input id="addq" class="search" type="search" enterkeyhint="done" placeholder="＋ Añadir producto…" autocomplete="off" value="${esc(addQuery)}"><div id="sugg" class="sugg"></div></div>`;
+    <div class="addbox"><button class="scanbtn" id="scanAdd" aria-label="Escanear código de barras">📷</button><input id="addq" class="search" type="search" enterkeyhint="done" placeholder="＋ Añadir producto…" autocomplete="off" value="${esc(addQuery)}"><div id="sugg" class="sugg"></div></div>`;
 
     if (!items.length) {
       h += `<div class="card empty">🛒 La lista está vacía.<br>Añade productos, usa una plantilla o créala desde el menú.</div>`;
@@ -129,6 +132,7 @@
     if ($('#fromRecipes')) $('#fromRecipes').onclick = () => App.modules.recipes.startPicking();
     if ($('#repeat')) $('#repeat').onclick = openRepeat;
     if ($('#shopTask')) $('#shopTask').onclick = () => App.modules.chores.openOcc(so);
+    if ($('#scanAdd')) $('#scanAdd').onclick = () => App.extras.scanProduct(p => addProduct(p));
     if ($('#saveTpl')) $('#saveTpl').onclick = () => App.edit.saveListAsTemplate();
     if ($('#tplToggle')) $('#tplToggle').onclick = () => { tplOpen = !tplOpen; App.render(); };
     view.querySelectorAll('[data-chk]').forEach(b => b.onclick = () => {
@@ -453,6 +457,10 @@
     if (!items.length) return;
     const anyChecked = items.some(i => i.checked);
     const pick = {}; items.forEach(i => { pick[i.id] = anyChecked ? !!i.checked : true; });
+    // Si se acaba de leer un ticket, se marca lo que aparece en él.
+    const tk = (App.lastTicketText || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (tk) items.forEach(i => { const w = norm(i.name).split(/[^a-z0-9]+/).filter(x => x.length > 3); pick[i.id] = w.some(x => tk.includes(x.slice(0, 6))); });
+    App.lastTicketText = '';
     let store = storeFromText(exp.description);
     const m = App.sheet(`<h3>🛒 ¿Era la compra de la lista?</h3>
       <div class="muted">Marca lo que has comprado: entra en la despensa, sale de la lista y cuenta como la tarea «Hacer la compra».</div>
@@ -678,7 +686,8 @@
     const isNew = !existing;
     const p = existing ? JSON.parse(JSON.stringify(existing))
       : opts.copyFrom ? Object.assign(JSON.parse(JSON.stringify(opts.copyFrom)), { id: 'p-' + App.uid(), name: opts.copyFrom.name + ' (copia)', log: [] })
-      : { id: 'p-' + App.uid(), name: opts.name || '', section: 'otros', unit: 'ud', pack: 1, price: 0, bulk: false, staple: false, prices: {} };
+      : Object.assign({ id: 'p-' + App.uid(), name: opts.name || '', section: 'otros', unit: 'ud', pack: 1, price: 0, bulk: false, staple: false, prices: {} }, opts.prefill || {});
+    if (opts.prefill && !opts.prefill.nut) delete p.nut;
     const uses = isNew ? [] : App.recipes().filter(r => (r.ingredients || []).some(i => i.product === p.id));
     const stLvl = isNew ? null : App.pantry()[p.id];
     const stores = App.stores();
@@ -707,6 +716,7 @@
         const s = S.get(l.s) || { name: '¿?' };
         return `<div class="item"><div class="grow">${esc(s.name)} <span class="muted">${new Date(l.t).toLocaleDateString('es-ES')}</span></div><div class="amount">${euros(l.p)}</div></div>`;
       }).join('')}</div>` : ''}
+      ${p.barcode ? `<div class="row" style="margin-top:12px"><span class="muted grow">Código de barras ${esc(p.barcode)}${p.nutriscore ? ` · Nutri-Score <b>${esc(p.nutriscore.toUpperCase())}</b>` : ''}</span><button class="small" id="cprices">🌍 Precios de la comunidad</button></div><div id="cpl" class="list tight"></div>` : ''}
       ${uses.length ? `<label>Usado en ${uses.length} receta${uses.length === 1 ? '' : 's'}</label><div class="chips">${uses.map(r => `<button data-rcp="${r.id}">${esc(r.emoji)} ${esc(r.name)}</button>`).join('')}</div>` : ''}
       <div class="actions">${isNew ? '' : '<button class="danger" id="del">Eliminar</button>'}<button id="cancel">Cancelar</button><button class="primary" id="ok">Guardar</button></div>`, { stack: !!opts.stack || !!opts.onSaved });
     const $ = s => m.querySelector(s);
@@ -733,6 +743,14 @@
     });
     $('#cancel').onclick = App.closeSheet;
     if ($('#addL')) $('#addL').onclick = () => addProduct(S.get(p.id) || existing);
+    if ($('#cprices')) $('#cprices').onclick = async () => {
+      $('#cpl').innerHTML = '<div class="muted">Buscando en Open Prices…</div>';
+      try {
+        const l = await App.extras.communityPrices(p.barcode);
+        $('#cpl').innerHTML = l.map(x => `<div class="item"><div class="grow">${esc(x.where || 'Tienda')}<div class="muted">${esc(x.date || '')}</div></div><b>${(+x.price).toFixed(2)} ${esc(x.cur || '€')}</b></div>`).join('')
+          || '<div class="muted">Nadie ha subido precios de este producto todavía.</div>';
+      } catch (e) { $('#cpl').innerHTML = '<div class="muted">Sin conexión.</div>'; }
+    };
     if ($('#stockEdit')) $('#stockEdit').onclick = () => App.modules.pantry.openStock(S.get(p.id) || existing, { stack: true });
     if ($('#dup')) $('#dup').onclick = () => { App.closeSheet(); openProduct(null, { copyFrom: S.get(p.id) || existing }); };
     m.querySelectorAll('[data-rcp]').forEach(b => b.onclick = () => App.modules.menu.openRecipeCard(S.get(b.dataset.rcp)));
@@ -783,7 +801,7 @@
   // Selector de producto reutilizable (lista y recetas).
   App.pickProduct = function (cb) {
     let q = '';
-    const m = App.sheet(`<div class="sheethead"><h3>Elegir producto</h3><input id="q" class="search" type="search" enterkeyhint="done" placeholder="🔍 Buscar o escribir uno nuevo" autocomplete="off"></div>
+    const m = App.sheet(`<div class="sheethead"><div class="row"><h3 class="grow">Elegir producto</h3><button class="small" id="scan">📷 Escanear</button></div><input id="q" class="search" type="search" enterkeyhint="done" placeholder="🔍 Buscar o escribir uno nuevo" autocomplete="off"></div>
       <div class="list tight" id="res" style="margin-top:8px"></div><div class="actions"><button id="cancel">Cerrar</button></div>`, { stack: true });
     const $ = s => m.querySelector(s);
     const draw = () => {
@@ -798,6 +816,7 @@
     };
     $('#q').oninput = ev => { q = ev.target.value; draw(); };
     $('#q').onkeydown = ev => { if (ev.key === 'Enter') { const f = m.querySelector('#res .item'); if (f) f.click(); } };
+    $('#scan').onclick = () => { App.closeSheet(); App.extras.scanProduct(cb); };
     $('#cancel').onclick = App.closeSheet;
     draw();
     setTimeout(() => $('#q').focus(), 80);

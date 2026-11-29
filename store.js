@@ -116,6 +116,8 @@
     pending: () => Object.keys(db.outbox).length,
     lastSync: () => db.lastSync,
     loggedIn: () => !!db.secret,
+    // Llamada a otra función del servidor con el código de casa (p. ej. registrar avisos).
+    call: (name, body) => rpc(name, Object.assign({ p_secret: db.secret }, body || {})),
     me: () => db.me,
     setMe: id => { db.me = id; persist(); emit(); },
     list: kind => Object.values(db.items).filter(i => i.kind === kind && !i.deleted).map(i => i.data),

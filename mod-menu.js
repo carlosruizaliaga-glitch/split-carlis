@@ -72,7 +72,8 @@
     dates.forEach((d, i) => {
       let dayK = 0;
       meals.forEach(meal => { const sl = S.get(mealId(d, meal.id)); const rr = sl && sl.recipe && rById[sl.recipe]; if (rr) dayK += nutOf(rr, pById).nut.kcal; });
-      h += `<div class="card day${d === today ? ' today' : ''}"><div class="dayhdr row"><span class="grow">${DAY_NAMES[i]} <span class="muted">${esc(fmtShort(d))}</span>${d === today ? ' <span class="pill pos">hoy</span>' : ''}</span>${dayK ? `<span class="kcal-pill">≈ ${App.fmtN(dayK, 'kcal')} kcal/pers.</span>` : ''}</div>`;
+      const hol = App.extras && App.extras.holiday(d), wx = App.extras && App.extras.wxDay(d);
+      h += `<div class="card day${d === today ? ' today' : ''}"><div class="dayhdr row"><span class="grow">${DAY_NAMES[i]} <span class="muted">${esc(fmtShort(d))}</span>${d === today ? ' <span class="pill pos">hoy</span>' : ''}${wx ? ` <span class="muted" title="${Math.round(wx.min)}–${Math.round(wx.max)}°">${App.extras.wxEmoji(wx.code)} ${Math.round(wx.max)}°</span>` : ''}${hol ? ` <span class="pill warn" title="Festivo">🎉 ${esc(hol)}</span>` : ''}</span>${dayK ? `<span class="kcal-pill">≈ ${App.fmtN(dayK, 'kcal')} kcal/pers.</span>` : ''}</div>`;
       meals.forEach(meal => {
         const slot = S.get(mealId(d, meal.id));
         const r = slot && slot.recipe && rById[slot.recipe];
@@ -144,12 +145,13 @@
     if (!ings.length) return 0;
     return ings.filter(i => ctx.pan[i.product] && ctx.pan[i.product].qty >= i.qty * App.defaultServings()).length / ings.length;
   }
-  function pickRecipe(meal, used, ctx, exclude) {
+  function pickRecipe(meal, used, ctx, exclude, date) {
     const fit = App.recipes().filter(r => (r.meals || []).includes(meal) && r.id !== exclude);
     let pool = meal === 'desayuno' ? fit : fit.filter(r => !used.has(r.id));
     if (!pool.length) pool = fit;
     if (!pool.length) return null;
-    const w = pool.map(r => (r.fav ? 3 : 1) * (1 + 2 * coverage(r, ctx)) * (ctx.recent.has(r.id) ? 0.4 : 1));
+    // + el tiempo: platos de cuchara si hace frío, fresquitos si hace calor (Open-Meteo).
+    const w = pool.map(r => (r.fav ? 3 : 1) * (1 + 2 * coverage(r, ctx)) * (ctx.recent.has(r.id) ? 0.4 : 1) * (App.extras && date ? App.extras.weatherFit(r, date) : 1));
     let x = Math.random() * w.reduce((a, v) => a + v, 0);
     for (let i = 0; i < pool.length; i++) { x -= w[i]; if (x <= 0) return pool[i]; }
     return pool[pool.length - 1];
@@ -160,7 +162,7 @@
     weekDates(w).forEach((d, i) => { if (d >= today) App.enabledMeals().forEach(meal => { if (!S.get(mealId(d, meal.id))) slots.push({ d, i, meal }); }); });
     if (!slots.length) { App.toast('No quedan huecos libres en esta semana'); return; }
     const used = new Set(weekMeals(w).map(m => m.recipe).filter(Boolean));
-    slots.forEach(sl => { const r = pickRecipe(sl.meal.id, used, ctx); sl.r = r && r.id; if (r) used.add(r.id); });
+    slots.forEach(sl => { const r = pickRecipe(sl.meal.id, used, ctx, null, sl.d); sl.r = r && r.id; if (r) used.add(r.id); });
     const m = App.sheet(`<h3>✨ Sugerencia para la semana</h3>
       <div class="muted">⭐ Favoritas y lo que se puede hacer con la despensa salen más. 🔁 cambia una, ✕ la deja libre.</div>
       <div class="list tight" id="sug" style="margin-top:8px"></div>
@@ -179,14 +181,14 @@
       }).join('');
       m.querySelectorAll('[data-re]').forEach(bt => bt.onclick = () => {
         const sl = slots[+bt.dataset.re], u = new Set(slots.map(x => x.r).filter(Boolean));
-        const r = pickRecipe(sl.meal.id, u, ctx, sl.r); sl.r = r ? r.id : sl.r; draw();
+        const r = pickRecipe(sl.meal.id, u, ctx, sl.r, sl.d); sl.r = r ? r.id : sl.r; draw();
       });
       m.querySelectorAll('[data-rx]').forEach(bt => bt.onclick = () => { slots[+bt.dataset.rx].r = null; draw(); });
       const n = slots.filter(x => x.r).length;
       $('#ok').textContent = `Añadir ${n}`; $('#ok').disabled = !n;
     }
     $('#cancel').onclick = App.closeSheet;
-    $('#again').onclick = () => { const u = new Set(weekMeals(w).map(x => x.recipe).filter(Boolean)); slots.forEach(sl => { const r = pickRecipe(sl.meal.id, u, ctx); sl.r = r && r.id; if (r) u.add(r.id); }); draw(); };
+    $('#again').onclick = () => { const u = new Set(weekMeals(w).map(x => x.recipe).filter(Boolean)); slots.forEach(sl => { const r = pickRecipe(sl.meal.id, u, ctx, null, sl.d); sl.r = r && r.id; if (r) u.add(r.id); }); draw(); };
     $('#ok').onclick = () => {
       const ch = slots.filter(x => x.r).map(x => ({ kind: 'meal', data: newMeal(x.d, x.meal.id, x.r) }));
       S.putMany(ch); week = w; App.closeSheet();
@@ -390,7 +392,7 @@
     h += selecting
       ? `<div class="note row"><div class="grow">Toca las recetas que quieres. <b>${nSel}</b> elegida${nSel === 1 ? '' : 's'}.</div><button class="small" id="selCancel">Cancelar</button></div>`
       : `<div class="row" style="margin-top:8px"><div class="grow muted">${rs.length} receta${rs.length === 1 ? '' : 's'}${store ? ` · coste por persona en ${esc(store.name)}` : ''}</div>
-         <button class="small ghost" id="selStart">☑️ Elegir varias</button></div>`;
+         <button class="small ghost" id="discover">🌍 Descubrir</button><button class="small ghost" id="selStart">☑️ Elegir varias</button></div>`;
     h += rs.length ? `<div class="card list">${rs.map(r => {
       const cost = store ? recipeCost(r, store, pById) : 0;
       const on = !!selected[r.id];
@@ -419,6 +421,7 @@
       App.render();
     });
     if ($('#selStart')) $('#selStart').onclick = () => { selecting = true; selected = {}; App.render(); };
+    if ($('#discover')) $('#discover').onclick = () => App.extras.openDiscover();
     if ($('#selCancel')) $('#selCancel').onclick = () => { selecting = false; selected = {}; App.render(); };
     if ($('#selToMenu')) $('#selToMenu').onclick = () => openAddToMenu();
     if ($('#selToList')) $('#selToList').onclick = openSelectedToList;
@@ -598,7 +601,7 @@
     if (!r) return;
     let servings = startServings || App.defaultServings();
     const store = App.habitualStore();
-    const m = App.sheet(`<div class="row"><div class="emoji" style="font-size:34px">${esc(r.emoji)}</div>
+    const m = App.sheet(`${r.img ? `<img src="${esc(r.img)}" alt="" style="width:100%;border-radius:14px;aspect-ratio:16/9;object-fit:cover;margin-bottom:10px">` : ''}<div class="row"><div class="emoji" style="font-size:34px">${esc(r.emoji)}</div>
         <div class="grow"><h3 style="margin:0">${esc(r.name)}</h3><div class="muted">${(r.meals || []).map(x => App.mealDef(x).emoji + ' ' + App.mealDef(x).name).join(' · ')}</div></div>
         <button class="icon fav${r.fav ? ' on' : ''}" id="fav" aria-label="Favorita">${r.fav ? '⭐' : '☆'}</button></div>
       <div class="row" style="margin-top:12px"><span class="grow muted">Personas</span>

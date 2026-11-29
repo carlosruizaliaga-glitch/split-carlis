@@ -52,6 +52,7 @@
       </div>
       <h2>La app</h2><div class="mlist">
         ${item('look', '🎨', 'Apariencia', `${THEME_NAMES[look.theme] || 'Automático'} · ${esc(acc[1])} · letra ${(SIZE_NAMES[look.size] || 'Normal').toLowerCase()}`)}
+        ${item('services', '🔌', 'Servicios y ubicación', App.settings().location ? `📍 ${esc(App.settings().location.name)} · tiempo, luz, festivos, gasolineras…` : 'Ciudad para el tiempo, festivos y gasolineras')}
         ${item('reminders', '🔔', 'Recordatorios', App.auto && App.auto.remCfg().on ? `Activados · a partir de las ${App.auto.remCfg().hour}:00` : 'Avisos de tareas pendientes y resumen semanal')}
         ${item('sync', '🔄', 'Sincronización', `${syncTxt} · actualizar la app y sesión`)}
         ${item('data', '💾', 'Copia de seguridad', 'Exportar, Excel e importar')}

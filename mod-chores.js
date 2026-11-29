@@ -1,5 +1,7 @@
-// Módulo Tareas del hogar: tareas con peso (puntos) y frecuencia, reparto semanal equilibrado con rotación,
-// planificación por días, ranking, logros y premios. Conectado con Menú (cocinar) y Compra (hacer la compra).
+// Módulo Tareas del hogar. Sin planificar: al «Empezar tareas» se eligen las del momento (la frecuencia sugiere
+// lo que toca), quién las hace (las dos personas o una) y la app las reparte según los puntos de los últimos días
+// y quién hizo cada una la última vez. Cocinar sale sola del menú y la compra se apunta al terminarla.
+// Calendario con lo hecho, ranking, logros y premios.
 (function () {
   'use strict';
   const App = window.App, S = App.S;
@@ -33,22 +35,6 @@
   }
 
   // ---------- Frecuencias ----------
-  function scheduledDates(c, monday) {
-    const dates = weekDates(monday), f = c.freq || { type: 'weekly', day: 5 };
-    const day = f.day != null ? f.day : 5;
-    switch (f.type) {
-      case 'daily': return dates;
-      case 'days': return dates.filter((d, i) => (f.days || []).includes(i));
-      case 'weekly': return [dates[day]];
-      case 'everyN': {
-        const n = Math.max(2, f.n || 2), anchor = App.mondayOf(f.anchor || monday);
-        const k = Math.round((Date.parse(monday) - Date.parse(anchor)) / WEEK);
-        return ((k % n) + n) % n === 0 ? [dates[day]] : [];
-      }
-      case 'monthly': { const md = Math.min(28, Math.max(1, f.monthDay || 1)); return dates.filter(d => +d.slice(8) === md); }
-    }
-    return [];
-  }
   function freqText(c) {
     if (c.link === 'cook') return 'Cada comida del menú · ' + (c.cookMeals || ['comida', 'cena']).map(m => App.mealDef(m).name).join(', ');
     const f = c.freq || {}, day = DAY_NAMES[f.day != null ? f.day : 5].toLowerCase();
@@ -61,18 +47,128 @@
   const freqGroup = c => c.link ? 5 : ({ daily: 0, days: 1, weekly: 2, everyN: 3, monthly: 4 })[(c.freq || {}).type] ?? 2;
   const GROUPS = ['Cada día', 'Varios días a la semana', 'Cada semana', 'Cada varias semanas', 'Cada mes', 'Del menú y la compra'];
 
+  // ---------- Qué toca (sugerencias) ----------
+  const intervalDays = c => {
+    const f = c.freq || {};
+    return f.type === 'daily' ? 1 : f.type === 'days' ? Math.max(1, Math.round(7 / Math.max(1, (f.days || []).length))) :
+      f.type === 'everyN' ? 7 * (f.n || 2) : f.type === 'monthly' ? 30 : 7;
+  };
+  const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
+  // { last, days, interval, due, never, ratio }
+  function dueInfo(c) {
+    const today = App.today();
+    let last = null;
+    occs().forEach(o => { if (o.chore === c.id && o.doneAt && (!last || o.date > last)) last = o.date; });
+    const interval = intervalDays(c), days = last ? daysBetween(last, today) : null;
+    return { last, days, interval, never: !last, due: !last || days >= interval, ratio: last ? days / interval : 1 };
+  }
+  const dueText = d => d.never ? 'aún no se ha hecho' : d.days === 0 ? 'hecha hoy' : d.days === 1 ? 'hecha ayer' : `hace ${d.days} días`;
+  // Lo que toca y aún no está en la lista de hoy.
+  App.choreDue = () => {
+    const today = App.today(), inToday = new Set(occs().filter(o => o.date === today && !o.skip && !o.meal).map(o => o.chore));
+    return chores().filter(c => !c.link && c.active !== false && !inToday.has(c.id)).map(c => ({ c, d: dueInfo(c) })).filter(x => x.d.due && !x.d.never)
+      .sort((a, b) => b.d.ratio - a.d.ratio);
+  };
+
+  // Reparto del día: a quien lleve menos puntos en los últimos 14 días (según su parte), más lo que ya tenga hoy,
+  // evitando que repita la tarea que hizo la última vez. Se puede retocar antes de empezar.
+  function assignDay(tasks, people, seed) {
+    const sh = shares(), today = App.today(), since = App.addDays(today, -14), load = {}, last = {};
+    people.forEach(p => { load[p] = 0; });
+    occs().forEach(o => {
+      if (o.doneAt && o.date >= since && o.date < today && load[doer(o)] != null) load[doer(o)] += (o.w || 1) * 0.5; // historial: pesa la mitad
+      if (o.date === today && !o.skip && load[o.who] != null) load[o.who] += o.w || 1;
+    });
+    occs().filter(o => o.doneAt).sort((a, b) => a.date.localeCompare(b.date)).forEach(o => { last[o.chore] = doer(o); });
+    const rnd = seed ? (i => ((Math.sin(seed * 9301 + i * 49297) + 1) % 1)) : (() => 0);
+    return tasks.slice().sort((a, b) => (b.w - a.w) || a.chore.localeCompare(b.chore)).map((t, i) => {
+      const c = S.get(t.chore) || {};
+      const cand = (c.people || []).filter(p => people.includes(p));
+      const pool = cand.length ? cand : people;
+      let best = pool[0], bestScore = Infinity;
+      pool.forEach(p => {
+        const share = sh[p] || 1 / people.length;
+        let score = (load[p] + t.w) / share + rnd(i + p.length) * t.w;
+        if (last[t.chore] === p && pool.length > 1) score += t.w / share * 1.2;
+        if (score < bestScore - 1e-9) { bestScore = score; best = p; }
+      });
+      load[best] += t.w; last[t.chore] = best;
+      return Object.assign({}, t, { who: best });
+    });
+  }
+
+  // ---------- Empezar tareas ----------
+  function openStart() {
+    const ps = App.people(), today = App.today(), mon = App.mondayOf(today);
+    const todayList = occs().filter(o => o.date === today && !o.meal && !o.skip);
+    const inToday = new Set(todayList.filter(o => !o.doneAt).map(o => o.chore));
+    const list = chores().filter(c => !c.link && c.active !== false).map(c => ({ c, d: dueInfo(c) }));
+    const due = list.filter(x => x.d.due && !x.d.never && !inToday.has(x.c.id)).sort((a, b) => b.d.ratio - a.d.ratio);
+    const rest = list.filter(x => !due.includes(x) && !inToday.has(x.c.id)).sort((a, b) => App.byOrder(a.c, b.c));
+    const pick = {}; due.forEach(x => { pick[x.c.id] = true; });
+    const who = {}; ps.forEach(p => { who[p.id] = true; });
+    let step = 1, plan = [], seed = 0;
+    const m = App.sheet('<div id="startBox"></div>');
+    const box = m.querySelector('#startBox');
+    const hint = c => (App.extras && App.extras.choreHint ? App.extras.choreHint(c) : '');
+    const row = x => `<label class="item check"><input type="checkbox" data-sc="${x.c.id}" ${pick[x.c.id] ? 'checked' : ''}>
+      <div class="emoji">${esc(x.c.emoji)}</div><div class="grow"><div class="ellipsis">${esc(x.c.name)}</div>
+      <div class="muted ellipsis">${esc(dueText(x.d))}${hint(x.c) ? ' · ' + hint(x.c) : ''}</div></div><span class="ptspill">${x.c.weight || 1}</span></label>`;
+    function draw1() {
+      const sel = list.filter(x => pick[x.c.id]), pts = sel.reduce((a, x) => a + (x.c.weight || 1), 0);
+      box.innerHTML = `<h3>▶️ Empezar tareas</h3>
+        <label>¿Quién las va a hacer?</label><div class="chips">${ps.map(p => `<button data-who="${p.id}" class="${who[p.id] ? 'on' : ''}">${esc(p.name)}</button>`).join('')}</div>
+        ${inToday.size ? `<div class="note">Hoy ya hay ${inToday.size} tarea${inToday.size === 1 ? '' : 's'} en marcha; aquí añades más.</div>` : ''}
+        ${due.length ? `<div class="section-label">⭐ Tocan (según su frecuencia)</div><div class="list tight">${due.map(row).join('')}</div>` : ''}
+        <div class="section-label">${due.length ? 'Otras' : 'Elige las de ahora'}</div><div class="list tight">${rest.map(row).join('')}</div>
+        <div class="totalbar"><div class="grow"><b>${sel.length} tarea${sel.length === 1 ? '' : 's'}</b><div class="muted">${pts} puntos</div></div>
+          <button id="cancel">Cancelar</button><button class="primary" id="next" ${sel.length && Object.values(who).some(Boolean) ? '' : 'disabled'}>Repartir ›</button></div>`;
+      box.querySelectorAll('[data-who]').forEach(b => b.onclick = () => { who[b.dataset.who] = !who[b.dataset.who]; draw1(); });
+      box.querySelectorAll('[data-sc]').forEach(cb => cb.onchange = () => { pick[cb.dataset.sc] = cb.checked; draw1(); });
+      box.querySelector('#cancel').onclick = App.closeSheet;
+      box.querySelector('#next').onclick = () => {
+        const people = ps.filter(p => who[p.id]).map(p => p.id);
+        plan = assignDay(list.filter(x => pick[x.c.id]).map(x => ({ chore: x.c.id, w: x.c.weight || 1 })), people, seed);
+        step = 2; draw2();
+      };
+    }
+    function draw2() {
+      const people = ps.filter(p => who[p.id]), tot = {};
+      people.forEach(p => { tot[p.id] = 0; }); plan.forEach(t => { tot[t.who] = (tot[t.who] || 0) + t.w; });
+      box.innerHTML = `<h3>🤝 Reparto de ahora</h3>
+        <div class="muted">${people.length > 1 ? 'Según los puntos de los últimos 14 días y quién hizo cada una la última vez. Toca una persona para cambiarla.' : `Todo para ${esc(people[0].name)}.`}</div>
+        <div class="row" style="gap:14px;margin:10px 0;flex-wrap:wrap">${people.map(p => `<span class="row" style="gap:6px">${App.avatar(p, 1)}<b>${tot[p.id]} pts</b></span>`).join('')}</div>
+        <div class="list tight">${plan.map((t, i) => { const c = S.get(t.chore) || {}; return `<div class="item"><div class="emoji">${esc(c.emoji)}</div><div class="grow ellipsis">${esc(c.name)}</div>
+          <span class="ptspill">+${t.w}</span><button class="avbtn" data-pw="${i}">${App.avatar(App.person(t.who), 1)}</button></div>`; }).join('')}</div>
+        <div class="actions"><button id="back">‹ Volver</button>${people.length > 1 ? '<button id="again">🔀 Otro reparto</button>' : ''}<button class="primary" id="go">✅ ¡A por ello!</button></div>`;
+      box.querySelectorAll('[data-pw]').forEach(b => b.onclick = () => {
+        const t = plan[+b.dataset.pw], i = people.findIndex(p => p.id === t.who);
+        t.who = people[(i + 1) % people.length].id; draw2();
+      });
+      box.querySelector('#back').onclick = () => { step = 1; draw1(); };
+      if (box.querySelector('#again')) box.querySelector('#again').onclick = () => { seed++; plan = assignDay(plan.map(t => ({ chore: t.chore, w: t.w })), people.map(p => p.id), seed); draw2(); };
+      box.querySelector('#go').onclick = () => {
+        S.putMany(plan.map(t => ({ kind: 'chorewk', data: { id: `ch-${t.chore}-${today}-${App.uid()}`, chore: t.chore, date: today, week: mon, w: t.w, who: t.who, started: true, createdAt: Date.now() } })));
+        App.closeSheet();
+        App.toast(`▶️ ${plan.length} tarea${plan.length === 1 ? '' : 's'} en marcha. ¡Ánimo!`);
+        if (App.nav.mod !== 'chores' && App.nav.mod !== 'home') App.go('chores', 'week');
+      };
+    }
+    draw1();
+  }
+
   // ---------- Generar y repartir la semana ----------
   // Lo que debería haber en la semana según las tareas activas y el menú.
   function wanted(monday) {
     const out = [], rById = App.recipesById(), end = App.addDays(monday, 6);
-    chores().filter(c => c.active !== false).forEach(c => {
-      if (c.link === 'cook') {
+    chores().filter(c => c.active !== false && c.link === 'cook').forEach(c => {
+      {
         const ms = c.cookMeals || ['comida', 'cena'];
         App.meals().forEach(m => {
           if (m.recipe && rById[m.recipe] && ms.includes(m.meal) && m.date >= monday && m.date <= end)
             out.push({ id: cookOccId(m.id), chore: c.id, date: m.date, meal: m.id, w: c.weight || 1 });
         });
-      } else scheduledDates(c, monday).forEach(d => out.push({ id: occId(c.id, d), chore: c.id, date: d, w: c.weight || 1 }));
+      }
     });
     return out;
   }
@@ -107,7 +203,10 @@
     if (!S.lastSync() || !App.people().length || !chores().length || isPastWeek(monday)) return;
     const want = wanted(monday), byId = {};
     want.forEach(o => { byId[o.id] = o; });
-    const existing = occs().filter(o => o.week === monday), changes = [];
+    const all = occs().filter(o => o.week === monday), changes = [];
+    // Limpieza del sistema anterior: lo que se planificó solo y no se hizo desaparece (lo hecho se queda).
+    all.forEach(o => { if (!o.meal && !o.started && !o.doneAt) changes.push({ kind: 'chorewk', data: o, deleted: true }); });
+    const existing = all.filter(o => o.meal);
     existing.forEach(o => {
       const w = byId[o.id];
       if (!w) { if (!o.doneAt) changes.push({ kind: 'chorewk', data: o, deleted: true }); return; }
@@ -124,28 +223,21 @@
     if (changes.length) S.putMany(changes);
   }
   let ensureT = null;
+  function cleanupOld() {
+    const old = occs().filter(o => !o.meal && !o.started && !o.doneAt && isPastWeek(o.week));
+    if (old.length) S.putMany(old.map(o => ({ kind: 'chorewk', data: o, deleted: true })));
+  }
   function scheduleEnsure() {
     clearTimeout(ensureT);
     ensureT = setTimeout(() => {
-      if (!App.started) return;
+      if (!App.started || !S.lastSync()) return;
+      cleanupOld();
       const cur = App.mondayOf(App.today());
       ensureWeek(cur);
       if (week > cur) ensureWeek(week);
     }, 250);
   }
   S.onChange(scheduleEnsure);
-
-  // Vuelve a repartir lo pendiente de la semana (desde hoy) sin tocar lo hecho.
-  async function reshuffle() {
-    const today = App.today();
-    const list = occs().filter(o => o.week === week && !o.doneAt && !o.skip && o.date >= today);
-    if (!list.length) { App.toast('No hay tareas pendientes que repartir'); return; }
-    if (!await App.ask(`¿Repartir de nuevo las ${list.length} tareas pendientes de esta semana? Se cambiarán también las que hayáis movido a mano.`, { ok: 'Repartir' })) return;
-    const ids = new Set(list.map(o => o.id));
-    const fixed = occs().filter(o => o.week === week && !ids.has(o.id));
-    S.putMany(assign(week, list.map(o => Object.assign({}, o, { who: null })), fixed).map(o => ({ kind: 'chorewk', data: o })));
-    App.toast('Tareas repartidas');
-  }
 
   // ---------- Hacer / deshacer (y enlaces con Menú y Compra) ----------
   function setDone(o, done, by) {
@@ -179,13 +271,20 @@
   }
   const cookOf = mealIdStr => S.get(cookOccId(mealIdStr));
   const shopOccThisWeek = () => { const shop = chores().find(c => c.link === 'shop'); const mon = App.mondayOf(App.today()); return shop && occs().find(o => o.week === mon && o.chore === shop.id); };
+  // Quién debería hacer la compra si aún no se ha hecho esta semana (el mismo criterio del reparto).
+  function shopSuggestion() {
+    const shop = chores().find(c => c.link === 'shop' && c.active !== false);
+    if (!shop || shopOccThisWeek()) return null;
+    const t = assignDay([{ chore: shop.id, w: shop.weight || 1 }], App.people().map(p => p.id))[0];
+    return { who: t.who, w: t.w, chore: shop };
+  }
 
   // ---------- Vista: semana ----------
   function render(sub) {
     scheduleEnsure();
     if (sub === 'list') { App.fabAction = () => openChore(null); renderList(); }
     else if (sub === 'rank') renderRank();
-    else { App.fabAction = () => openChore(null); renderWeek(); }
+    else { App.fabAction = () => openStart(); renderWeek(); }
   }
 
   function occRow(o, opts) {
@@ -195,10 +294,11 @@
     else if (c.link === 'shop') { const n = App.shopItems().filter(i => !i.checked).length; sub = `🛒 ${n} producto${n === 1 ? '' : 's'} en la lista`; }
     if (opts && opts.showDay) sub = `${DAY_NAMES[(new Date(o.date + 'T12:00:00').getDay() + 6) % 7]}${sub ? ' · ' + sub : ''}`;
     if (o.doneAt && o.doneBy && o.doneBy !== o.who) sub += `${sub ? ' · ' : ''}la hizo ${esc(App.person(o.doneBy).name)}`;
-    const late = !o.doneAt && !o.skip && o.date < today;
+    if (!o.doneAt && o.date === today && App.extras) { const hnt = App.extras.choreHint(c); if (hnt) sub += `${sub ? ' · ' : ''}${hnt}`; }
+    const late = !o.doneAt && !o.skip && o.date < today && !o.meal;
     return `<div class="chrow${o.doneAt ? ' done' : ''}${o.skip ? ' skip' : ''}${late ? ' late' : ''}" data-row="${o.id}">
       <button class="chk${o.doneAt ? ' on' : ''}" data-cd="${o.id}" aria-label="Hecha">${o.doneAt ? '✓' : ''}</button>
-      <div class="grow tap" data-co="${o.id}"><div class="ellipsis nm">${esc(c.emoji)} ${esc(c.name)}</div>${sub || late ? `<div class="muted ellipsis">${late ? '<span class="neg">pendiente</span>' + (sub ? ' · ' : '') : ''}${sub}</div>` : ''}</div>
+      <div class="grow tap" data-co="${o.id}"><div class="ellipsis nm">${esc(c.emoji)} ${esc(c.name)}</div>${sub || late ? `<div class="muted ellipsis">${late ? 'sin hacer' + (sub ? ' · ' : '') : ''}${sub}</div>` : ''}</div>
       <span class="ptspill">+${o.w || 1}</span>
       <button class="avbtn" data-cw="${o.id}" aria-label="Cambiar persona">${App.avatar(p, 1)}</button></div>`;
   }
@@ -255,10 +355,18 @@
     const list = occs().filter(o => o.week === week && (!filterWho || o.who === filterWho || doer(o) === filterWho));
     const leader = ps.slice().sort((a, b) => sc[b.id].done - sc[a.id].done)[0];
     const tie = ps.length > 1 && sc[ps[0].id] && ps.every(p => sc[p.id].done === sc[leader.id].done);
+    let todayCard = '';
+    if (isThis) {
+      const tl = occs().filter(o => o.date === today && !o.skip), done = tl.filter(o => o.doneAt).length;
+      const dueN = App.choreDue().length;
+      todayCard = `<div class="card today startcard"><div class="row"><div class="grow"><b>Hoy</b><div class="muted">${tl.length ? `${done} de ${tl.length} hechas` : 'Aún no habéis empezado'}${dueN ? ` · ${dueN} tocan según su frecuencia` : ''}</div></div>
+        <button class="primary" id="start">${tl.some(o => !o.meal) ? '＋ Añadir' : '▶️ Empezar tareas'}</button></div>
+        ${tl.length ? `<div class="bar"><span style="width:${done / tl.length * 100}%"></span></div>` : ''}</div>`;
+    }
     let h = `<div class="weeknav"><button class="icon" id="prevW" aria-label="Semana anterior">‹</button>
       <div class="grow center"><b>${esc(fmtShort(dates[0]))} – ${esc(fmtShort(dates[6]))}</b><div class="muted">${isThis ? 'Esta semana' : week > today ? 'Próximamente' : 'Semana pasada'}</div></div>
       ${isThis ? '' : '<button class="small ghost" id="thisW">Hoy</button>'}<button class="icon" id="nextW" aria-label="Semana siguiente">›</button></div>
-      <div class="card">${ps.map(p => {
+      ${todayCard}<div class="card">${ps.map(p => {
         const s = sc[p.id];
         return `<div class="scorerow tap" data-fw="${p.id}">${App.avatar(p)}<div class="grow"><div class="row"><b class="grow">${esc(p.name)}</b><span class="muted">${s.nd}/${s.n} tareas</span></div>
           <div class="bar"><span style="width:${s.assigned ? Math.min(100, s.done / s.assigned * 100) : 0}%;background:${esc(p.color)}"></span></div>
@@ -266,9 +374,9 @@
       }).join('')}
         ${list.length || occs().some(o => o.week === week) ? `<div class="muted center" style="margin-top:6px">${!sc[leader.id].done ? '🏁 Aún nadie ha sumado puntos' : tie ? '🤝 Vais empatados' : `🏆 ${week < App.mondayOf(today) ? 'Ganó' : 'Va ganando'} <b>${esc(leader.name)}</b>`}</div>` : ''}
         <div class="chips" style="margin-top:10px"><button data-fw="" class="${!filterWho ? 'on' : ''}">Todos</button>${ps.map(p => `<button data-fw="${p.id}" class="${filterWho === p.id ? 'on' : ''}">${esc(p.name)}</button>`).join('')}</div>
-        ${!isPastWeek(week) ? '<button class="ghost block small" id="reshuffle">🔀 Repartir de nuevo lo pendiente</button>' : ''}</div>`;
+        </div>`;
     if (!chores().length) h += `<div class="card empty">Aún no hay tareas. Pulsa <b>+</b> para crear la primera.</div>`;
-    else if (isPastWeek(week) && !occs().some(o => o.week === week)) h += `<div class="card empty">Esta semana no tuvo tareas planificadas.</div>`;
+    else if (!occs().some(o => o.week === week)) h += `<div class="card empty">${week > App.mondayOf(today) ? 'Las tareas no se planifican: el día que toque, pulsad «Empezar tareas». Aquí solo salen las comidas del menú.' : 'Esta semana no hay tareas registradas.'}</div>`;
     dates.forEach((d, i) => {
       const day = list.filter(o => o.date === d).sort((a, b) => (!!a.doneAt - !!b.doneAt) || (b.w - a.w) || choreOf(a).name.localeCompare(choreOf(b).name, 'es'));
       const all = occs().filter(o => o.week === week && o.date === d);
@@ -282,7 +390,7 @@
     $('#prevW').onclick = () => { week = App.addDays(week, -7); App.render(); };
     $('#nextW').onclick = () => { week = App.addDays(week, 7); App.render(); };
     if ($('#thisW')) $('#thisW').onclick = () => { week = App.mondayOf(today); App.render(); };
-    if ($('#reshuffle')) $('#reshuffle').onclick = reshuffle;
+    if ($('#start')) $('#start').onclick = openStart;
     view.querySelectorAll('[data-fw]').forEach(b => b.onclick = () => { filterWho = filterWho === b.dataset.fw ? '' : b.dataset.fw; App.render(); });
     bindRows(view);
   }
@@ -366,9 +474,11 @@
       <div class="row"><button class="qbtn" id="wDn">−</button><b class="qval" id="wVal"></b><button class="qbtn" id="wUp">+</button><span class="muted grow" id="wHint"></span></div>
       ${c.link === 'cook' ? `<label>Qué comidas del menú son tarea</label><div class="chips" id="cm"></div>`
         : c.link === 'shop' ? `<label>Día de la compra</label><select id="fday">${DAY_NAMES.map((d, i) => `<option value="${i}">${d}</option>`).join('')}</select>`
-        : `<label>Frecuencia</label><div class="seg" id="ftype">${[['daily', 'Diaria'], ['days', 'Días'], ['weekly', 'Semanal'], ['everyN', 'Cada N sem.'], ['monthly', 'Mensual']].map(([k, t]) => `<button data-ft="${k}">${t}</button>`).join('')}</div>
+        : `<label>Cada cuánto toca <span class="muted">(para sugerirla al empezar)</span></label><div class="seg" id="ftype">${[['daily', 'Diaria'], ['days', 'Días'], ['weekly', 'Semanal'], ['everyN', 'Cada N sem.'], ['monthly', 'Mensual']].map(([k, t]) => `<button data-ft="${k}">${t}</button>`).join('')}</div>
           <div id="fdet"></div>`}
       <label>Quién puede hacerla</label><div class="chips" id="ppl"></div><div class="muted" style="margin-top:4px">Sin marcar a nadie = cualquiera.</div>
+      ${c.link ? '' : `<label class="row check-line"><input type="checkbox" id="pow" ${(c.power != null ? c.power : /lavadora|lavavajillas|plancha|horno|secadora/i.test(c.name)) ? 'checked' : ''}> ⚡ Usa electrodoméstico: avisar de las horas baratas de luz</label>
+      <label class="row check-line"><input type="checkbox" id="wx" ${(c.weather != null ? c.weather : /tender|terraza|balc|cristales|regar/i.test(c.name)) ? 'checked' : ''}> 🌦️ Depende del tiempo: avisar si llueve</label>`}
       <label class="row check-line"><input type="checkbox" id="act" ${c.active !== false ? 'checked' : ''}> Activa (si no, queda en pausa)</label>
       <div class="actions">${isNew || sys ? '' : '<button class="danger" id="del">Eliminar</button>'}<button id="cancel">Cancelar</button><button class="primary" id="ok">Guardar</button></div>`);
     const $ = s => m.querySelector(s);
@@ -416,6 +526,7 @@
       if (c.freq.type === 'days' && !(c.freq.days || []).length) { App.toast('Elige al menos un día'); return; }
       if (c.link === 'cook' && !(c.cookMeals || ['comida', 'cena']).length) { App.toast('Elige al menos una comida'); return; }
       c.active = $('#act').checked;
+      if ($('#pow')) { c.power = $('#pow').checked; c.weather = $('#wx').checked; }
       S.put('chore', c); App.closeSheet(); App.toast('Tarea guardada');
     };
     const del = $('#del');
@@ -480,7 +591,7 @@
     ['🌱', 'Primer paso', 'Haz tu primera tarea', 'count', 1], ['🧹', 'Manos a la obra', '10 tareas hechas', 'count', 10], ['🏅', 'Currante', '50 tareas hechas', 'count', 50],
     ['💪', 'Centenario', 'Llega a 100 puntos', 'points', 100], ['🚀', 'Leyenda del hogar', 'Llega a 500 puntos', 'points', 500], ['💎', 'Diamante', 'Llega a 1.000 puntos', 'points', 1000],
     ['🔥', 'En racha', '7 días seguidos haciendo algo', 'streak', 7], ['☄️', 'Imparable', '30 días seguidos', 'streak', 30],
-    ['💯', 'Semana perfecta', 'Todas tus tareas de una semana', 'perfect', 1], ['✨', 'Triple perfección', '3 semanas perfectas', 'perfect', 3],
+    ['💯', 'Semana perfecta', 'Todo lo que empezaste en una semana, hecho', 'perfect', 1], ['✨', 'Triple perfección', '3 semanas perfectas', 'perfect', 3],
     ['🏆', 'Campeón/a', 'Gana una semana', 'wins', 1], ['👑', 'Realeza', 'Gana 5 semanas', 'wins', 5],
     ['👨‍🍳', 'Chef', 'Cocina 10 comidas del menú', 'cook', 10], ['⭐', 'MasterChef', 'Cocina 50 comidas', 'cook', 50],
     ['🛒', 'Rey/Reina del súper', 'Haz 5 compras semanales', 'shop', 5], ['🐱', 'Mayordomo de Monchi y Hierba', '20 tareas de las gatas', 'cats', 20],
@@ -526,13 +637,13 @@
     const inP = occs().filter(f), today = App.today();
     const rows = ps.map(p => {
       const done = inP.filter(o => o.doneAt && doer(o) === p.id), due = inP.filter(o => o.who === p.id && !o.skip && o.date <= today);
-      return { p, pts: done.reduce((a, o) => a + (o.w || 1), 0), n: done.length, pct: due.length ? Math.round(due.filter(o => o.doneAt).length / due.length * 100) : null };
+      return { p, pts: done.reduce((a, o) => a + (o.w || 1), 0), n: done.length, days: new Set(done.map(o => o.date)).size };
     }).sort((a, b) => b.pts - a.pts);
     const MEDAL = ['🥇', '🥈', '🥉'];
     achWho = achWho && S.get(achWho) ? achWho : me;
     let h = `<div class="seg">${[['week', 'Semana'], ['month', 'Mes'], ['all', 'Siempre']].map(([k, t]) => `<button data-rp="${k}" class="${rankPeriod === k ? 'on' : ''}">${t}</button>`).join('')}</div>
       <div class="card podium">${rows.map((r, i) => `<div class="podrow tap" data-ach="${r.p.id}"><span class="medal">${r.pts ? MEDAL[i] || '' : ''}</span>${App.avatar(r.p)}
-        <div class="grow"><b>${esc(r.p.name)}</b><div class="muted">${r.n} tarea${r.n === 1 ? '' : 's'}${r.pct != null ? ` · cumple el ${r.pct}%` : ''}</div></div><div class="bigpts">${r.pts}<small> pts</small></div></div>`).join('')}</div>`;
+        <div class="grow"><b>${esc(r.p.name)}</b><div class="muted">${r.n} tarea${r.n === 1 ? '' : 's'}${r.days ? ` · ${r.days} día${r.days === 1 ? '' : 's'} activo${r.days === 1 ? '' : 's'}` : ''}</div></div><div class="bigpts">${r.pts}<small> pts</small></div></div>`).join('')}</div>`;
     // Premios
     h += `<h2>🎁 Premios</h2>`;
     const rws = rewards();
@@ -600,12 +711,16 @@
   function homeCard() {
     const today = App.today(), me = S.me(), mon = App.mondayOf(today);
     const list = occs().filter(o => o.date === today && !o.skip).sort((a, b) => ((a.who !== me) - (b.who !== me)) || (!!a.doneAt - !!b.doneAt) || (b.w - a.w));
-    const late = occs().filter(o => o.week === mon && o.date < today && !o.doneAt && !o.skip && o.who === me).length;
+    const late = 0; // lo no hecho de otros días ya no se arrastra
     const sc = weekScore(mon), ps = App.people();
     if (!chores().length) return '';
     const minePending = list.filter(o => o.who === me && !o.doneAt);
     return `${lastWeekCard()}<div class="card"><div class="hhead"><span class="grow">🧹 Tareas de hoy</span><button class="small ghost" data-go="chores">Semana ›</button></div>
-      ${list.map(o => occRow(o)).join('') || '<div class="muted" style="padding:6px 0">Hoy no hay tareas. ¡Día libre! 🎉</div>'}
+      ${list.map(o => occRow(o)).join('') || (() => {
+        const due = App.choreDue().slice(0, 4);
+        return due.length ? `<div class="muted" style="padding:6px 0">Tocan: ${due.map(x => esc(x.c.emoji + ' ' + x.c.name)).join(' · ')}</div>` : '<div class="muted" style="padding:6px 0">Nada pendiente según la frecuencia. 🎉</div>';
+      })()}
+      <button class="${list.some(o => !o.meal) ? '' : 'primary '}block" id="startHome" style="margin-top:8px">${list.some(o => !o.meal) ? '＋ Añadir tareas' : '▶️ Empezar tareas'}</button>
       ${minePending.length > 1 ? `<button class="small block" id="allMine">✓ Hechas todas las mías de hoy (${minePending.length})</button>` : ''}
       ${list.length ? '<div class="muted center" style="margin-top:6px;font-size:12px">Consejo: desliza una tarea a la derecha para marcarla</div>' : ''}
       ${late ? `<div class="alert" data-go="chores" style="margin-top:8px"><div class="emoji">⏰</div><div class="grow"><b>Tienes ${late} tarea${late === 1 ? '' : 's'} atrasada${late === 1 ? '' : 's'}</b><div class="muted">De días anteriores de esta semana</div></div></div>` : ''}
@@ -645,11 +760,13 @@
         .concat(list.filter(o => o.meal && S.get(o.meal)).map(o => ({ kind: 'meal', data: Object.assign({}, S.get(o.meal), { doneAt: Date.now(), skip: false }) }))));
       App.toast(`✅ ${list.length} tareas hechas: +${list.reduce((a, o) => a + (o.w || 1), 0)} pts`, { undo: () => S.putMany(list.map(o => ({ kind: 'chorewk', data: o }))) });
     };
+    const sh = root.querySelector('#startHome');
+    if (sh) sh.onclick = openStart;
     const cw = root.querySelector('#closeWeek');
     if (cw) cw.onclick = () => { try { localStorage.setItem('splitcarlis.weekCard', App.addDays(App.mondayOf(App.today()), -7)); } catch (e) {} App.render(); };
   }
 
-  App.modules.chores = { render, openOcc, openChore, homeCard, bindRows, bindHome, mealDone, shopDone, cookOf, shopOccThisWeek, ensureWeek, weekSummary };
+  App.modules.chores = { render, openOcc, openChore, openStart, homeCard, bindRows, bindHome, mealDone, shopDone, cookOf, shopOccThisWeek, shopSuggestion, ensureWeek, weekSummary };
 
   // Datos iniciales (los usa ensureSeed del núcleo).
   App.choreSeed = function () {

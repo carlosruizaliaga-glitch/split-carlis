@@ -43,7 +43,7 @@ El plan gratuito de Supabase pausa el proyecto si pasa 1 semana sin ningún uso.
 
 ## Tareas del hogar (mod-chores.js)
 - **Tareas** con emoji, puntos de esfuerzo (1-10), frecuencia (diaria, días concretos, semanal, cada N semanas, mensual), quién puede hacerlas y pausa.
-- **Semana**: se generan solas desde hoy y se reparten equilibrando puntos según el reparto (% por persona, como los gastos) y rotando para no repetir la misma tarea. Todo editable: persona (toque en el avatar), día, saltar, hecha / la hizo otro. «Repartir de nuevo» lo pendiente.
+- **Sin planificación**: con «▶️ Empezar tareas» se eligen las de ese momento (la frecuencia de cada tarea sugiere las que «tocan»), quién las hace (las dos personas o una) y la app las reparte según los puntos de los últimos 14 días y quién hizo cada una la última vez (retocable antes de empezar). Lo que no se termina no se arrastra ni penaliza. El calendario muestra lo hecho.
 - **Conexión**: «Cocinar» = cada comida del menú (comida y cena por defecto); se marca con «Ya la hicimos» y se ve quién cocina en el menú e Inicio. «Hacer la compra» se marca sola al terminar la compra (la hace quien paga).
 - **Ranking** (semana, mes, siempre), 20 logros con progreso, premios editables (ganar la semana, ganar el mes o cada X puntos) con «Disfrutado».
 - Ajustes se abre con el ⚙️ de la cabecera. Datos nuevos en `sc_items`: `chore`, `chorewk`, `reward`.
@@ -56,3 +56,15 @@ El plan gratuito de Supabase pausa el proyecto si pasa 1 semana sin ningún uso.
 - **Recordatorios** (Ajustes): avisos de tareas pendientes desde la hora elegida y resumen del lunes, vía sincronización periódica del service worker (hora aproximada; sin servidor de avisos).
 - **Copias automáticas** semanales en el móvil (Cache Storage, 6 últimas) con descargar/restaurar.
 - Compra → **Análisis** reúne Comparar y Ahorro.
+
+## Servicios externos (mod-extras.js) y avisos (Supabase)
+- ⚡ Precio de la luz PVPC por horas (REE apidatos): en Inicio y en las tareas con electrodoméstico.
+- 🌦️ Tiempo y ciudades (Open-Meteo): Inicio, menú (emoji por día), tareas que dependen del tiempo y «Sugerir la semana» (cuchara si hace frío, fresco si hace calor).
+- 🎉 Festivos nacionales y de la comunidad (Nager.Date): menú, Inicio («mañana es festivo: haced la compra»).
+- 💱 Tipos de cambio del BCE (Frankfurter): se actualizan solos y el gasto en otra moneda usa el cambio de su fecha.
+- ⛽ Gasolineras más baratas cerca (Ministerio): desde «Gasto rápido».
+- 📷 Código de barras (cámara con BarcodeDetector) → Open Food Facts (nombre, envase, nutrición, Nutri-Score) y precios de la comunidad (Open Prices).
+- 🌍 Descubrir recetas (TheMealDB) e importarlas enlazando ingredientes con el catálogo.
+- 🧾 Leer tickets (OCR.space): total, fecha y súper; marca en la lista lo que aparece en el ticket.
+- 🔔 Avisos push a la hora exacta: tablas `sc_push_config` / `sc_push_subs`, funciones `sc_push_public|register|unregister`, Edge Function `sc-push` y pg_cron `sc-push` cada hora.
+- Ciudad y comunidad en Ajustes → Servicios y ubicación (compartido); clave de OCR.space por móvil.

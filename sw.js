@@ -1,7 +1,7 @@
 // Service worker: guarda la app en caché para que funcione sin conexión.
 // Al cambiar la app, sube CACHE y el ?v= de los scripts en index.html.
-const CACHE = 'split-carlis-v15';
-const FILES = ['./', 'index.html', 'app.js', 'core.js', 'look.js', 'mod-home.js', 'logic.js', 'shoplogic.js', 'store.js', 'defaults.js', 'catalog.js', 'mod-split.js', 'mod-menu.js', 'mod-shop.js', 'mod-pantry.js', 'mod-chores.js', 'mod-auto.js', 'mod-edit.js', 'mod-settings.js', 'manifest.webmanifest', 'favicon.png', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'cats-wide.jpg'];
+const CACHE = 'split-carlis-v16';
+const FILES = ['./', 'index.html', 'app.js', 'core.js', 'look.js', 'mod-home.js', 'logic.js', 'shoplogic.js', 'store.js', 'defaults.js', 'catalog.js', 'mod-split.js', 'mod-menu.js', 'mod-shop.js', 'mod-pantry.js', 'mod-chores.js', 'mod-auto.js', 'mod-extras.js', 'mod-edit.js', 'mod-settings.js', 'manifest.webmanifest', 'favicon.png', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'cats-wide.jpg'];
 
 self.addEventListener('install', e => {
   // cache: 'reload' → baja los archivos del servidor, nunca de la caché del navegador.
@@ -59,4 +59,12 @@ self.addEventListener('notificationclick', e => {
     for (const w of list) { if ('focus' in w) { w.postMessage({ go }); return w.focus(); } }
     return self.clients.openWindow(url);
   }));
+});
+
+// Avisos que manda el servidor (Supabase, a la hora exacta aunque la app esté cerrada).
+self.addEventListener('push', e => {
+  let m = {};
+  try { m = e.data ? e.data.json() : {}; } catch (x) { m = { title: 'Split Carlis', body: e.data && e.data.text() }; }
+  e.waitUntil(self.registration.showNotification(m.title || 'Split Carlis', {
+    body: m.body || '', icon: 'icon-192.png', badge: 'favicon.png', tag: m.tag || 'sc', data: { go: m.go || '' } }));
 });

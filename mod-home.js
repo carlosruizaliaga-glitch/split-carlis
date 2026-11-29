@@ -33,6 +33,7 @@
     const hi = hour < 6 ? 'Buenas noches' : hour < 14 ? 'Buenos días' : hour < 21 ? 'Buenas tardes' : 'Buenas noches';
 
     let h = `<div class="hello"><b>${hi}${me ? ', ' + esc(me.name) : ''}</b><div class="muted">${esc(dateTxt[0].toUpperCase() + dateTxt.slice(1))} · Monchi y Hierba vigilan 🐱🐈‍⬛</div></div>
+      ${App.extras ? App.extras.homeStrip() : ''}
       <div class="quick"><button data-q="exp"><span>💶</span>Gasto</button><button data-q="add"><span>🛒</span>A la lista</button>
         <button data-go="recipes"><span>🍳</span>Recetas</button><button data-go="menu"><span>📅</span>Menú</button></div>
       ${App.modules.split.quickHtml()}`;
@@ -105,6 +106,7 @@
     view.querySelectorAll('[data-go]').forEach(el => el.onclick = ev => { ev.stopPropagation(); const [gm, gs] = el.dataset.go.split('/'); App.go(gm, gs || ({ shop: 'list', chores: 'week' })[gm] || null); });
     if (App.modules.chores) App.modules.chores.bindHome(view);
     App.modules.split.bindQuick(view);
+    if (App.extras) App.extras.bindStrip(view);
     const sw = view.querySelector('#sugWeek');
     if (sw) sw.onclick = () => App.modules.menu.openSuggest(App.mondayOf(App.today()));
     view.querySelectorAll('[data-slot]').forEach(el => el.onclick = () => {

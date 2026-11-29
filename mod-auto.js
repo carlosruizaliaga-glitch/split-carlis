@@ -151,6 +151,26 @@
     const snap = { cfg: remCfg(), name: App.person(me).name, days, lastWeek: ch && ch.weekSummary ? ch.weekSummary(last) : null };
     await (await caches.open(REM)).put(new Request('state.json'), new Response(JSON.stringify(snap), { headers: { 'Content-Type': 'application/json' } }));
   }
+  const b64 = s => { const p = '='.repeat((4 - s.length % 4) % 4), r = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(r, c => c.charCodeAt(0)); };
+  async function registerPush(reg, cfg) {
+    if (!reg.pushManager) return false;
+    cfg = cfg || remCfg();
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const key = await (await fetch('https://wlspqhzihcqfehjgyuco.supabase.co/rest/v1/rpc/sc_push_public', { method: 'POST', headers: { apikey: 'sb_publishable_q1IeGj-Ayl82IJYlMYoo5w_9VxlLMZV', 'Content-Type': 'application/json' }, body: '{}' })).json();
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(key) });
+    }
+    const r = await S.call('sc_push_register', { p_person: S.me(), p_sub: sub.toJSON(), p_hour: cfg.hour, p_weekly: cfg.weekly });
+    return !!(r && r.ok);
+  }
+  async function unregisterPush() {
+    try {
+      const reg = await navigator.serviceWorker.ready, sub = reg.pushManager && await reg.pushManager.getSubscription();
+      if (sub) { await S.call('sc_push_unregister', { p_endpoint: sub.endpoint }); await sub.unsubscribe(); }
+    } catch (e) { console.warn(e); }
+  }
+  // Al cambiar la hora o el resumen, se actualiza en el servidor.
+  async function updatePush() { try { const c = remCfg(); if (c.on && c.push) await registerPush(await navigator.serviceWorker.ready, c); } catch (e) {} }
   async function enableReminders() {
     if (!('Notification' in window)) { App.notify('Este navegador no permite avisos.'); return false; }
     const perm = await Notification.requestPermission();
@@ -160,7 +180,10 @@
     try {
       if (reg.periodicSync) { await reg.periodicSync.register('reminders', { minInterval: 3 * 3600 * 1000 }); periodic = true; }
     } catch (e) { periodic = false; }
-    lsSet('splitcarlis.reminders', Object.assign(remCfg(), { on: true, periodic }));
+    // Avisos de verdad desde el servidor (Supabase), a la hora exacta aunque la app esté cerrada.
+    let push = false;
+    try { push = await registerPush(reg); } catch (e) { console.warn('push', e); }
+    lsSet('splitcarlis.reminders', Object.assign(remCfg(), { on: true, periodic, push }));
     await writeSnapshot();
     reg.showNotification('Split Carlis', { body: '🔔 Recordatorios activados. Monchi y Hierba vigilarán las tareas 🐱🐈‍⬛', icon: 'icon-192.png', badge: 'favicon.png', tag: 'rem-test' });
     return true;
@@ -171,17 +194,17 @@
       return `<div class="card"><label class="row check-line" style="margin-top:0"><input type="checkbox" id="remOn" ${c.on && perm === 'granted' ? 'checked' : ''}> Avisarme de las tareas que me quedan</label>
           <label>A partir de las</label><select id="remHour">${[18, 19, 20, 21, 22].map(h => `<option value="${h}" ${c.hour === h ? 'selected' : ''}>${h}:00</option>`).join('')}</select>
           <label class="row check-line"><input type="checkbox" id="remWeek" ${c.weekly ? 'checked' : ''}> Resumen de la semana el lunes (quién ganó y su premio)</label></div>
-        <div class="note">ℹ️ Los avisos llegan cuando el móvil despierta la app (Chrome lo hace varias veces al día si la app está instalada y la usáis a menudo), así que la hora es aproximada. ${perm === 'denied' ? '<br><b>Los avisos están bloqueados</b>: actívalos en los ajustes del navegador para esta app.' : ''}${c.on && c.periodic === false ? '<br>Este móvil no permite despertar la app: el aviso saldrá al abrirla.' : ''}</div>
+        <div class="note">${c.on && c.push ? '✅ Avisos a la hora exacta desde el servidor, aunque la app esté cerrada.' : 'ℹ️ Al activarlos, los avisos llegan a la hora elegida aunque la app esté cerrada. Si el móvil no lo permite, llegan cuando la app se abre o el móvil la despierta.'} ${perm === 'denied' ? '<br><b>Los avisos están bloqueados</b>: actívalos en los ajustes del navegador para esta app.' : ''}${c.on && c.periodic === false ? '<br>Este móvil no permite despertar la app: el aviso saldrá al abrirla.' : ''}</div>
         <div class="muted" style="margin:4px">Se guarda en este móvil: cada uno elige los suyos.</div>`;
     },
     bind(view, $) {
       $('#remOn').onchange = async () => {
         if ($('#remOn').checked) { if (!await enableReminders()) $('#remOn').checked = false; }
-        else lsSet('splitcarlis.reminders', Object.assign(remCfg(), { on: false }));
+        else { lsSet('splitcarlis.reminders', Object.assign(remCfg(), { on: false, push: false })); unregisterPush(); }
         App.render();
       };
-      $('#remHour').onchange = () => { lsSet('splitcarlis.reminders', Object.assign(remCfg(), { hour: +$('#remHour').value })); writeSnapshot(); };
-      $('#remWeek').onchange = () => { lsSet('splitcarlis.reminders', Object.assign(remCfg(), { weekly: $('#remWeek').checked })); writeSnapshot(); };
+      $('#remHour').onchange = () => { lsSet('splitcarlis.reminders', Object.assign(remCfg(), { hour: +$('#remHour').value })); writeSnapshot(); updatePush(); };
+      $('#remWeek').onchange = () => { lsSet('splitcarlis.reminders', Object.assign(remCfg(), { weekly: $('#remWeek').checked })); writeSnapshot(); updatePush(); };
     }
   };
 

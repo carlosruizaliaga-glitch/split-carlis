@@ -296,12 +296,30 @@
     .chrow.swiping { box-shadow: -60px 0 0 var(--pos-soft) inset; }
     button.icon.fav { font-size: 20px; } button.icon.fav.on { background: var(--warn-soft); border-color: var(--warn); }
     .weekcard { border-color: var(--accent); background: linear-gradient(135deg, var(--accent-soft), var(--card)); }
+    /* Servicios externos */
+    .xstrip { display: flex; gap: 8px; overflow-x: auto; margin: 10px 0 4px; scrollbar-width: none; }
+    .xstrip::-webkit-scrollbar { display: none; }
+    .xchip { flex: none; background: var(--card); border: 1px solid var(--line); border-radius: 99px; padding: 7px 12px; font-size: 14px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    .xchip small { font-weight: 500; color: var(--muted); font-size: 12px; }
+    .xchip.good { border-color: var(--pos); } .xchip.bad { border-color: var(--neg); }
+    .pill.warn { background: var(--warn-soft); color: var(--warn); }
+    .lightchart { display: flex; align-items: flex-end; gap: 2px; height: 110px; margin-top: 12px; }
+    .lightchart > div { flex: 1; background: var(--raise); border-radius: 3px 3px 0 0; }
+    .lightchart > div.cheap { background: var(--pos); } .lightchart > div.dear { background: var(--neg); } .lightchart > div.now { outline: 2px solid var(--accent); }
+    .discover { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 10px; }
+    .dcard { padding: 0; overflow: hidden; background: var(--raise); text-align: left; display: flex; flex-direction: column; }
+    .dcard img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+    .dcard span { padding: 6px 8px; font-size: 13px; line-height: 1.25; }
+    .addbox { display: flex; gap: 8px; align-items: flex-start; } .addbox input { flex: 1; }
+    .addbox .sugg { left: 52px; }
+    .scanbtn { width: 46px; height: 48px; padding: 0; font-size: 20px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); flex: none; }
+    .startcard .bar { margin-top: 10px; }
   </style>
-  <script src="look.js?v=15"></script>
+  <script src="look.js?v=16"></script>
 </head>
 <body class="noapp">
   <header>
-    <img src="cats-wide.jpg?v=15" alt="Monchi y Hierba" class="cats">
+    <img src="cats-wide.jpg?v=16" alt="Monchi y Hierba" class="cats">
     <div><h1 id="title">Split Carlis</h1><div class="sub" id="subtitle"></div></div>
     <button id="syncBtn" aria-label="Sincronizar"><span class="dot" id="syncDot"></span><span id="syncTxt"></span></button>
     <button id="setBtn" aria-label="Ajustes">⚙️</button>
@@ -310,21 +328,22 @@
   <main id="view"></main>
   <button class="fab" id="fab" aria-label="Añadir" hidden>+</button>
   <nav class="tabs" id="nav"></nav>
-  <script src="logic.js?v=15"></script>
-  <script src="shoplogic.js?v=15"></script>
-  <script src="store.js?v=15"></script>
-  <script src="defaults.js?v=15"></script>
-  <script src="catalog.js?v=15"></script>
-  <script src="core.js?v=15"></script>
-  <script src="mod-home.js?v=15"></script>
-  <script src="mod-split.js?v=15"></script>
-  <script src="mod-menu.js?v=15"></script>
-  <script src="mod-shop.js?v=15"></script>
-  <script src="mod-pantry.js?v=15"></script>
-  <script src="mod-chores.js?v=15"></script>
-  <script src="mod-auto.js?v=15"></script>
-  <script src="mod-edit.js?v=15"></script>
-  <script src="mod-settings.js?v=15"></script>
-  <script src="app.js?v=15"></script>
+  <script src="logic.js?v=16"></script>
+  <script src="shoplogic.js?v=16"></script>
+  <script src="store.js?v=16"></script>
+  <script src="defaults.js?v=16"></script>
+  <script src="catalog.js?v=16"></script>
+  <script src="core.js?v=16"></script>
+  <script src="mod-home.js?v=16"></script>
+  <script src="mod-split.js?v=16"></script>
+  <script src="mod-menu.js?v=16"></script>
+  <script src="mod-shop.js?v=16"></script>
+  <script src="mod-pantry.js?v=16"></script>
+  <script src="mod-chores.js?v=16"></script>
+  <script src="mod-auto.js?v=16"></script>
+  <script src="mod-extras.js?v=16"></script>
+  <script src="mod-edit.js?v=16"></script>
+  <script src="mod-settings.js?v=16"></script>
+  <script src="app.js?v=16"></script>
 </body>
 </html>

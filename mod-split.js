@@ -26,9 +26,10 @@
   function quickHtml() {
     const q = quickList();
     return q.length ? `<div class="section-label" style="margin:10px 4px 6px">⚡ Gasto rápido</div><div class="chips scroll-x quick-exp">${q.map(e =>
-      `<button data-qx="${e.id}">${esc(App.category(e.category).emoji)} ${esc(e.description)}</button>`).join('')}<button data-qx="">＋ Otro</button></div>` : '';
+      `<button data-qx="${e.id}">${esc(App.category(e.category).emoji)} ${esc(e.description)}</button>`).join('')}<button data-qx="">＋ Otro</button>${App.settings().location ? '<button data-fuel>⛽ Gasolineras</button>' : ''}</div>` : '';
   }
   function bindQuick(root) {
+    root.querySelectorAll('[data-fuel]').forEach(b => b.onclick = () => App.extras.openFuel());
     root.querySelectorAll('[data-qx]').forEach(b => b.onclick = () => {
       const e = b.dataset.qx && S.get(b.dataset.qx);
       openExpense(null, e ? { description: e.description, category: e.category, group: e.group, paidBy: S.me() || e.paidBy } : null);
@@ -260,7 +261,7 @@
     const m = App.sheet(`<h3>${isNew ? 'Nuevo gasto' : 'Editar gasto'}</h3>
       ${e.purchase ? `<div class="note">🛒 Viene de una compra. Al cambiar el importe aquí no cambia la compra.</div>` : ''}
       <label>Descripción</label><input id="desc" value="${esc(e.description)}" placeholder="Ej: Mercadona" maxlength="60" autocomplete="off">
-      <label>Importe</label>
+      <div class="row" style="align-items:flex-end"><label class="grow">Importe</label>${isNew ? '<button class="small ghost" id="ticket" style="margin-bottom:4px">📷 Leer ticket</button><input type="file" id="ticketFile" accept="image/*" capture="environment" style="display:none">' : ''}</div>
       <div class="row"><input id="amt" type="text" inputmode="decimal" autocomplete="off" value="${esc(e.amount)}" placeholder="0" class="grow amount-input">
         <select id="cur" style="width:105px">${curs.map(c => `<option ${c === e.currency ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
       <div id="rateBox"><label id="rateLbl"></label><input id="rate" type="text" inputmode="decimal" autocomplete="off" value="${esc(e.currency === 'EUR' ? '' : e.rate)}">
@@ -388,11 +389,38 @@
 
     m.querySelectorAll('[data-payer]').forEach(b => b.onclick = () => { e.paidBy = b.dataset.payer; refreshTop(); });
     m.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { e.mode = b.dataset.mode; refreshTop(); renderSplit(); });
+    // Tipo de cambio del día del gasto (Frankfurter/BCE), si no lo has escrito tú.
+    let rateTyped = !isNew && e.currency !== 'EUR';
+    $('#rate').addEventListener('input', () => { rateTyped = true; });
+    const autoRate = () => {
+      if (e.currency === 'EUR' || rateTyped || !App.extras) return;
+      const d = $('#date').value || App.today();
+      App.extras.rateFor(e.currency, d).then(v => { if (v && !rateTyped && e.currency !== 'EUR') { $('#rate').value = +v.toFixed(4); refreshTop(); refreshShares(); } }).catch(() => {});
+    };
     $('#cur').onchange = () => {
       e.currency = $('#cur').value;
       $('#rate').value = e.currency === 'EUR' ? '' : (App.rates()[e.currency] || '');
-      refreshTop(); renderSplit();
+      rateTyped = false; refreshTop(); renderSplit(); autoRate();
     };
+    $('#date').addEventListener('change', autoRate);
+    // Leer el ticket con la cámara (OCR.space): total, fecha y súper.
+    if ($('#ticket')) {
+      $('#ticket').onclick = () => $('#ticketFile').click();
+      $('#ticketFile').onchange = async ev => {
+        const f = ev.target.files[0]; if (!f) return;
+        $('#ticket').disabled = true; $('#ticket').textContent = '⏳ Leyendo…';
+        try {
+          const t = await App.extras.readTicket(f);
+          App.lastTicketText = t.text;
+          if (t.total) { $('#amt').value = String(t.total).replace('.', ','); refreshTop(); refreshShares(); }
+          if (t.date) $('#date').value = t.date;
+          if (t.store && !$('#desc').value.trim()) $('#desc').value = t.store;
+          if (t.store && !e.category && S.get('c-super')) { e.category = 'c-super'; renderGroupsCats(); }
+          App.toast(t.total ? `🧾 Total leído: ${App.euros(t.total)}. Revísalo.` : 'No encuentro el total: escríbelo tú');
+        } catch (x) { App.toast('No se ha podido leer: ' + x.message); }
+        $('#ticket').disabled = false; $('#ticket').textContent = '📷 Leer ticket';
+      };
+    }
     ['#amt', '#rate'].forEach(s => $(s).addEventListener('input', () => { refreshTop(); refreshShares(); }));
     $('#cancel').onclick = App.closeSheet;
     $('#ok').onclick = () => {
