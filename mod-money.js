@@ -41,6 +41,18 @@
   }
 
   // ---------- Recibos ----------
+  // Frecuencia: cada cuántos meses se paga (1 mensual, 2 bimestral…). El mes de inicio marca el ritmo.
+  const FREQS = [[1, 'Cada mes'], [2, 'Cada 2 meses'], [3, 'Cada 3 meses (trimestral)'], [4, 'Cada 4 meses'], [6, 'Cada 6 meses (semestral)'], [12, 'Cada año']];
+  const everyOf = b => Math.max(1, +b.every || 1);
+  const freqText = b => everyOf(b) === 1 ? '' : (FREQS.find(f => f[0] === everyOf(b)) || [0, `Cada ${everyOf(b)} meses`])[1].replace(/ \(.*\)/, '');
+  const monthsBetween = (a, b) => (+b.slice(0, 4) - +a.slice(0, 4)) * 12 + (+b.slice(5, 7) - +a.slice(5, 7));
+  // ¿Toca pagar este recibo en el mes m?
+  const dueIn = (b, m) => { if (!b.from) return true; const d = monthsBetween(b.from, m); return d >= 0 && d % everyOf(b) === 0; };
+  // Lo que supone al mes de media (para el presupuesto y los totales).
+  const monthlyOf = b => r2((b.variable ? lastAmount(b) : b.amount || 0) / everyOf(b));
+  const nextDue = (b, from) => { for (let m = from, k = 0; k < 24; m = addMonths(m, 1), k++) if (dueIn(b, m)) return m; return null; };
+  // Próximo mes con cargo aún sin apuntar.
+  const upcoming = b => { const m = nextDue(b, App.monthOf(App.today())); return m && billStatus(b, m).st === 'done' ? nextDue(b, addMonths(m, 1)) : m; };
   const billRecId = (b, m) => b.account === COMMON ? `bill-${b.id}-${m}` : `rec-${b.id}-${m}`;
   // Último importe real de un recibo (para proponerlo en los variables).
   function lastAmount(b) {
@@ -69,8 +81,8 @@
     const today = App.today(), cur = App.monthOf(today), changes = [];
     bills().forEach(b => {
       if (b.active === false || b.variable) return;
-      for (let m = b.from || cur, k = 0; m <= cur && k < 13; m = addMonths(m, 1), k++) {
-        if (dayOf(m, b.day) > today || S.has(billRecId(b, m)) || (b.skipped || []).includes(m)) continue;
+      for (let m = b.from || cur, k = 0; m <= cur && k < 25; m = addMonths(m, 1), k++) {
+        if (!dueIn(b, m) || dayOf(m, b.day) > today || S.has(billRecId(b, m)) || (b.skipped || []).includes(m)) continue;
         changes.push(makeRecord(b, m, b.amount));
       }
     });
@@ -122,7 +134,7 @@
     if (c.contribFrom && m >= c.contribFrom) Object.entries(c.contrib || {}).forEach(([pid, amt]) => {
       if (amt > 0 && S.get(pid) && !S.has(`ctb-${pid}-${m}`)) { inc += amt; items.push({ type: 'in', pid, amount: amt, date: dayOf(m, c.contribDay) }); }
     });
-    bills().filter(b => b.active !== false && b.account === COMMON && (!b.from || b.from <= m)).forEach(b => {
+    bills().filter(b => b.active !== false && b.account === COMMON && dueIn(b, m)).forEach(b => {
       const st = billStatus(b, m);
       if (st.st === 'due' || st.st === 'soon') { out += st.amount || 0; items.push({ type: 'out', bill: b, amount: st.amount || 0, date: st.date, st: st.st }); }
     });
@@ -146,7 +158,7 @@
   // Recibos que faltan por apuntar este mes, por categoría.
   function pendingByCat(m) {
     const out = {};
-    bills().filter(b => b.active !== false && (!b.from || b.from <= m)).forEach(b => {
+    bills().filter(b => b.active !== false && dueIn(b, m)).forEach(b => {
       if (m < App.monthOf(App.today())) return;
       const st = billStatus(b, m);
       if (st.st === 'due' || st.st === 'soon') out[b.category] = r2((out[b.category] || 0) + (st.amount || 0));
@@ -225,7 +237,7 @@
     const out = {};
     Object.entries(sum).forEach(([c, v]) => { const a = Math.ceil(v / 3 / 5) * 5; if (a >= 5) out[c] = a; });
     const bsum = {};
-    bills().filter(b => b.active !== false).forEach(b => { bsum[b.category] = r2((bsum[b.category] || 0) + (b.variable ? lastAmount(b) : b.amount || 0)); });
+    bills().filter(b => b.active !== false).forEach(b => { bsum[b.category] = r2((bsum[b.category] || 0) + monthlyOf(b)); });
     Object.entries(bsum).forEach(([c, v]) => { if (v > 0) out[c] = Math.max(out[c] || 0, Math.ceil(v)); });
     return out;
   }
@@ -267,22 +279,22 @@
         <button class="primary block" id="addBill" style="margin-top:10px">＋ Añadir recibo</button>
         <button class="block" id="quickBills">⚡ Añadir los típicos de casa</button></div>`;
     } else {
-      const rows = list.filter(b => b.active !== false && (!b.from || b.from <= m)).map(b => ({ b, s: billStatus(b, m) }));
+      const rows = list.filter(b => b.active !== false && dueIn(b, m)).map(b => ({ b, s: billStatus(b, m) }));
       const tot = r2(rows.reduce((a, x) => a + (x.s.st === 'skip' ? 0 : x.s.amount || 0), 0));
       const due = rows.filter(x => x.s.st === 'due');
       h += `<div class="card"><div class="hhead"><span class="grow">🗓️ ${esc(monthName(m))}</span><b>${euros(tot)}</b></div>
         ${due.length ? `<div class="alert"><div class="emoji">⏳</div><div class="grow"><b>${due.length} por confirmar</b><div class="muted">Pon el importe real cuando llegue el recibo</div></div></div>` : ''}
         <div class="list tight">${rows.map(({ b, s }) => `<div class="item tap" data-bs="${b.id}"><div class="daynum">${+s.date.slice(8)}</div><div class="emoji">${esc(b.emoji || catOf(b.category).emoji)}</div>
-          <div class="grow"><div class="ellipsis">${esc(b.name)}</div><div class="muted ellipsis">${accName(b.account)}${b.variable ? ' · variable' : ''}</div></div>
+          <div class="grow"><div class="ellipsis">${esc(b.name)}</div><div class="muted ellipsis">${accName(b.account)}${freqText(b) ? ' · ' + freqText(b).toLowerCase() : ''}${b.variable ? ' · variable' : ''}</div></div>
           <div style="text-align:right"><b>${s.st === 'skip' ? '—' : (s.st !== 'done' && b.variable ? '≈ ' : '') + euros(s.amount || 0)}</b>
           <div>${s.st === 'done' ? '<span class="pill pos">✓ apuntado</span>' : s.st === 'skip' ? '<span class="pill zero">saltado</span>' : s.st === 'due' ? '<span class="pill neg">confirmar</span>' : '<span class="pill zero">pendiente</span>'}</div></div></div>`).join('') || '<div class="muted" style="padding:8px">Ningún recibo este mes.</div>'}</div></div>`;
       const off = list.filter(b => b.active === false);
       if (off.length) h += `<h2>Pausados</h2><div class="card list">${off.map(b => `<div class="item tap" data-be="${b.id}"><div class="emoji">${esc(b.emoji || '🧾')}</div><div class="grow">${esc(b.name)}</div><span class="muted">${euros(b.amount || 0)}</span></div>`).join('')}</div>`;
-      const fixedC = r2(list.filter(b => b.active !== false && b.account === COMMON).reduce((a, b) => a + (b.variable ? lastAmount(b) : b.amount || 0), 0));
+      const fixedC = r2(list.filter(b => b.active !== false && b.account === COMMON).reduce((a, b) => a + monthlyOf(b), 0));
       h += `<div class="muted center" style="margin:8px 0">Recibos de la cuenta común: ≈ ${euros(fixedC)} al mes</div>`;
       const on = list.filter(b => b.active !== false);
       h += `<h2>Todos los recibos</h2><div class="card list">${on.map(b => `<div class="item tap" data-be="${b.id}"><div class="emoji">${esc(b.emoji || catOf(b.category).emoji)}</div>
-        <div class="grow"><div class="ellipsis">${esc(b.name)}</div><div class="muted ellipsis">Día ${b.day} · ${accName(b.account)}${b.variable ? ' · variable' : ''}</div></div>
+        <div class="grow"><div class="ellipsis">${esc(b.name)}</div><div class="muted ellipsis">${freqText(b) ? freqText(b) + ' · ' : ''}Día ${b.day} · ${accName(b.account)}${b.variable ? ' · variable' : ''}${everyOf(b) > 1 && upcoming(b) ? ' · próximo ' + esc(shortMonth(upcoming(b))) : ''}</div></div>
         <span>${b.variable ? '≈ ' : ''}${euros(b.variable ? lastAmount(b) : b.amount || 0)}</span><span class="muted">✏️</span></div>`).join('')}</div>
         <div class="btnrow"><button id="addBill">＋ Añadir recibo</button><button id="quickBills">⚡ Varios a la vez</button></div>`;
     }
@@ -296,14 +308,14 @@
   }
   // Varios recibos de golpe: los típicos de casa (editables) y los que añadas. Todo se puede cambiar antes de crear.
   function openQuickBills() {
-    const T = [['c-alquiler', '🔑', 'Alquiler', false, 1], ['c-comunidad', '🏢', 'Comunidad', false, 5], ['c-luz', '💡', 'Luz', true, 10], ['c-agua', '💧', 'Agua', true, 15],
+    const T = [['c-alquiler', '🔑', 'Alquiler', false, 1], ['c-comunidad', '🏢', 'Comunidad', false, 5], ['c-luz', '💡', 'Luz', true, 10], ['c-agua', '💧', 'Agua', true, 15, 2],
       ['c-gas', '🔥', 'Gas', true, 12], ['c-internet', '📶', 'Internet y móvil', false, 3], ['c-seguros', '🛡️', 'Seguro del hogar', false, 1]];
     const have = new Set(bills().map(x => x.category + '|' + x.name.toLowerCase()));
     const rows = T.filter(x => S.get(x[0]) && !have.has(x[0] + '|' + x[2].toLowerCase()))
-      .map(x => ({ on: true, category: x[0], name: x[2], variable: x[3], day: x[4], amount: '' }));
+      .map(x => ({ on: true, category: x[0], name: x[2], variable: x[3], day: x[4], every: x[5] || 1, amount: '' }));
     let account = COMMON;
     const ps = App.people();
-    const sh = App.sheet(`<h3>⚡ Añadir recibos</h3><div class="muted">Pon el importe y el día de cada uno (en los variables, el importe es orientativo). Quita los que no tengáis.</div>
+    const sh = App.sheet(`<h3>⚡ Añadir recibos</h3><div class="muted">Pon el importe, el día y cada cuánto se paga (en los variables, el importe es orientativo). Quita los que no tengáis. Los que no son mensuales empiezan a contar este mes: luego puedes cambiar el primer mes en cada uno.</div>
       <label>Se pagan desde</label><div class="seg" id="qacc"><button data-acc="${COMMON}">🏦 Común</button>${ps.map(p => `<button data-acc="${p.id}">${esc(p.name)}</button>`).join('')}</div>
       <div id="qrows" style="margin-top:8px"></div>
       <button class="block small ghost" id="qadd">＋ Añadir otro recibo</button>
@@ -318,17 +330,19 @@
         ${r.custom ? catSel(r, i) : ''}
         <div class="row" style="margin-top:6px"><input data-qa="${i}" type="text" inputmode="decimal" autocomplete="off" value="${esc(r.amount)}" placeholder="${r.variable ? '≈ € (opcional)' : '€ al mes'}" class="grow">
           <input data-qd="${i}" type="text" inputmode="numeric" autocomplete="off" value="${r.day}" style="width:64px;text-align:center" placeholder="Día">
-          <button class="small" data-qv="${i}">${r.variable ? '〰️ Variable' : '📌 Fijo'}</button></div></div>`).join('') || '<div class="muted" style="padding:8px">Ya tenéis los típicos: añade otro abajo.</div>';
+          <button class="small" data-qv="${i}">${r.variable ? '〰️ Variable' : '📌 Fijo'}</button></div>
+        <select data-qf="${i}" style="margin-top:6px">${FREQS.map(f => `<option value="${f[0]}" ${f[0] === (r.every || 1) ? 'selected' : ''}>${f[1]}</option>`).join('')}</select></div>`).join('') || '<div class="muted" style="padding:8px">Ya tenéis los típicos: añade otro abajo.</div>';
       sh.querySelectorAll('[data-qon]').forEach(x => x.onchange = () => { rows[+x.dataset.qon].on = x.checked; x.closest('.qbrow').classList.toggle('off', !x.checked); });
       sh.querySelectorAll('[data-qn]').forEach(x => x.oninput = () => { rows[+x.dataset.qn].name = x.value; });
       sh.querySelectorAll('[data-qa]').forEach(x => x.oninput = () => { rows[+x.dataset.qa].amount = x.value; });
       sh.querySelectorAll('[data-qd]').forEach(x => x.oninput = () => { rows[+x.dataset.qd].day = x.value; });
       sh.querySelectorAll('[data-qc]').forEach(x => x.onchange = () => { rows[+x.dataset.qc].category = x.value; draw(); });
+      sh.querySelectorAll('[data-qf]').forEach(x => x.onchange = () => { rows[+x.dataset.qf].every = +x.value; });
       sh.querySelectorAll('[data-qv]').forEach(x => x.onclick = () => { const r = rows[+x.dataset.qv]; r.variable = !r.variable; draw(); });
     };
     sh.querySelectorAll('[data-acc]').forEach(x => x.onclick = () => { account = x.dataset.acc; draw(); });
     $('#qadd').onclick = () => {
-      rows.push({ on: true, custom: true, category: S.get('c-otros') ? 'c-otros' : (App.categories()[0] || {}).id, name: '', variable: false, day: 1, amount: '' });
+      rows.push({ on: true, custom: true, category: S.get('c-otros') ? 'c-otros' : (App.categories()[0] || {}).id, name: '', variable: false, day: 1, every: 1, amount: '' });
       draw();
       const ins = sh.querySelectorAll('[data-qn]'); if (ins.length) ins[ins.length - 1].focus();
     };
@@ -345,7 +359,7 @@
       }
       const cur = App.monthOf(App.today()), now = Date.now();
       S.putMany(sel.map((r, i) => ({ kind: 'bill', data: { id: 'bill' + App.uid(), name: r.name.trim(), emoji: catOf(r.category).emoji, category: r.category, amount: r2(r._amt),
-        variable: r.variable, day: r._day, account, active: true, from: cur, order: now + i } })));
+        variable: r.variable, day: r._day, every: r.every || 1, account, active: true, from: cur, order: now + i } })));
       App.closeSheet(); App.toast(`🧾 ${sel.length} recibo${sel.length === 1 ? '' : 's'} creado${sel.length === 1 ? '' : 's'}`);
     };
     draw();
@@ -391,7 +405,7 @@
   function openBill(b) {
     const isNew = !b, ps = App.people();
     b = b ? Object.assign({}, b) : { id: 'bill' + App.uid(), name: '', emoji: '🧾', category: 'c-alquiler', amount: '', variable: false, day: 1, account: COMMON, active: true, from: App.monthOf(App.today()), order: Date.now() };
-    const months = [-2, -1, 0, 1, 2].map(k => addMonths(App.monthOf(App.today()), k));
+    const months = Array.from({ length: 15 }, (_, k) => addMonths(App.monthOf(App.today()), k - 11));
     if (b.from && !months.includes(b.from)) months.unshift(b.from);
     const sh = App.sheet(`<h3>${isNew ? 'Nuevo recibo' : 'Recibo'}</h3>
       <label>Nombre</label><input id="nm" value="${esc(b.name)}" maxlength="50" autocomplete="off" placeholder="Ej: Alquiler">
@@ -402,7 +416,8 @@
       <div class="muted" id="varHint" style="font-size:12px;margin-top:4px"></div>
       <label>Se paga desde</label><div class="seg"><button data-acc="${COMMON}">🏦 Común</button>${ps.map(p => `<button data-acc="${p.id}">${esc(p.name)}</button>`).join('')}</div>
       <div class="muted" style="font-size:12px;margin-top:4px" id="accHint"></div>
-      <label>Empieza</label><select id="from">${months.map(m => `<option value="${m}" ${m === b.from ? 'selected' : ''}>${esc(monthName(m))}</option>`).join('')}</select>
+      <label>Cada cuánto se paga</label><select id="every">${FREQS.map(f => `<option value="${f[0]}" ${f[0] === everyOf(b) ? 'selected' : ''}>${f[1]}</option>`).join('')}</select>
+      <label id="fromLbl">Empieza</label><select id="from">${months.map(m => `<option value="${m}" ${m === b.from ? 'selected' : ''}>${esc(monthName(m))}</option>`).join('')}</select>
       <label class="row check-line"><input type="checkbox" id="act" ${b.active !== false ? 'checked' : ''}> Activo</label>
       <div class="actions">${isNew ? '' : '<button class="danger" id="del">Eliminar</button>'}<button id="cancel">Cancelar</button><button class="primary" id="ok">Guardar</button></div>`);
     const $ = x => sh.querySelector(x);
@@ -410,17 +425,20 @@
       sh.querySelectorAll('[data-var]').forEach(x => x.classList.toggle('on', !!+x.dataset.var === !!b.variable));
       sh.querySelectorAll('[data-acc]').forEach(x => x.classList.toggle('on', x.dataset.acc === b.account));
       $('#varHint').textContent = b.variable ? 'Importe orientativo: cada mes te pedirá el real (se propone el del mes anterior).' : 'Se apunta solo ese día de cada mes.';
+      const ev = +$('#every').value || 1;
+      $('#fromLbl').textContent = ev > 1 ? 'Un mes en que se paga (marca el ritmo)' : 'Empieza';
       $('#accHint').textContent = b.account === COMMON ? 'Sale de la cuenta común: cuenta en el presupuesto, no crea deuda entre vosotros.' : 'Lo paga esa persona: se crea el gasto en Split a medias.';
     };
     sh.querySelectorAll('[data-var]').forEach(x => x.onclick = () => { b.variable = !!+x.dataset.var; refresh(); });
     sh.querySelectorAll('[data-acc]').forEach(x => x.onclick = () => { b.account = x.dataset.acc; refresh(); });
+    $('#every').onchange = refresh;
     $('#cancel').onclick = App.closeSheet;
     $('#ok').onclick = () => {
       const amt = App.num($('#amt').value) || 0, day = Math.round(App.num($('#day').value));
       if (!$('#nm').value.trim()) { App.toast('Ponle un nombre'); return; }
       if (!b.variable && !(amt > 0)) { App.toast('Pon el importe'); return; }
       if (!(day >= 1 && day <= 28)) { App.toast('El día tiene que ser del 1 al 28'); return; }
-      Object.assign(b, { name: $('#nm').value.trim(), category: $('#cat').value, emoji: catOf($('#cat').value).emoji, amount: r2(amt), day, from: $('#from').value, active: $('#act').checked });
+      Object.assign(b, { name: $('#nm').value.trim(), category: $('#cat').value, emoji: catOf($('#cat').value).emoji, amount: r2(amt), day, every: +$('#every').value || 1, from: $('#from').value, active: $('#act').checked });
       S.put('bill', b); App.closeSheet(); App.toast('Recibo guardado');
     };
     if ($('#del')) $('#del').onclick = async () => {
@@ -794,7 +812,7 @@
   };
   function homeCard() {
     const m = App.monthOf(App.today()), t = budgetTotals(m), c = cfg(), today = App.today();
-    const soon = bills().filter(b => b.active !== false && (!b.from || b.from <= m)).map(b => ({ b, s: billStatus(b, m) }))
+    const soon = bills().filter(b => b.active !== false && dueIn(b, m)).map(b => ({ b, s: billStatus(b, m) }))
       .filter(x => x.s.st === 'due' || (x.s.st === 'soon' && x.s.date <= App.addDays(today, 7)));
     if (!t.cats.length && !c.startDate && !soon.length) return '';
     const left = r2(t.budget - t.spentT - t.pendT);
